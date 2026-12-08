@@ -1,0 +1,22 @@
+# Unreal Engine build output and local data
+/Binaries/
+/Build/*/FileOpenOrder/
+/DerivedDataCache/
+/Intermediate/
+/Saved/
+
+# Packaged Windows builds
+/Src/Windows/
+/Src/Geometria/Windows/
+/Src/V58/Windows/
+
+# IDE files generated for this machine
+/.vs/
+/.vscode/
+/*.sln
+/*.slnx
+/*.code-workspace
+
+# Python bytecode
+__pycache__/
+*.py[cod]
