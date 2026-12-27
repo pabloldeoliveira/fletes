@@ -1,0 +1,21 @@
+BasedOnStyle: Microsoft
+IndentWidth: 4
+TabWidth: 4
+UseTab: ForIndentation
+ColumnLimit: 120
+SortIncludes: Never
+PointerAlignment: Left
+NamespaceIndentation: All
+BreakBeforeBraces: Allman
+AllowShortFunctionsOnASingleLine: InlineOnly
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
+AllowShortCaseLabelsOnASingleLine: false
+AllowShortEnumsOnASingleLine: false
+AllowShortBlocksOnASingleLine: Never
+AccessModifierOffset: -4
+FixNamespaceComments: false
+KeepEmptyLinesAtTheStartOfBlocks: true
+StatementMacros: [GENERATED_BODY, UCLASS, UFUNCTION, UPROPERTY, IMPLEMENT_SIMPLE_AUTOMATION_TEST]
+SpaceBeforeParens: ControlStatements
+IndentCaseLabels: false

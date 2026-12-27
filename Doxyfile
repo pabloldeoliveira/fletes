@@ -1,0 +1,38 @@
+# Ejecutar desde la raíz de Fletes. Los artefactos generados quedan fuera del repositorio.
+PROJECT_NAME           = "Fletes · Paso del Pino"
+PROJECT_BRIEF          = "Código del segundo prototipo y herramientas de autoría"
+OUTPUT_DIRECTORY       = Saved/DocumentacionRuta
+OUTPUT_LANGUAGE        = Spanish
+INPUT_ENCODING         = UTF-8
+INPUT                  = README.md Source/Fletes/Ruta Source/Fletes/Fletes.Build.cs Scripts/Ruta
+USE_MDFILE_AS_MAINPAGE = README.md
+FILE_PATTERNS          = *.md *.h *.cpp *.cs *.py
+RECURSIVE              = YES
+EXCLUDE_PATTERNS       = */__pycache__/*
+STRIP_FROM_PATH        = .
+FULL_PATH_NAMES        = YES
+EXTRACT_PRIVATE        = YES
+EXTRACT_STATIC         = YES
+EXTRACT_ANON_NSPACES   = YES
+HIDE_UNDOC_MEMBERS     = YES
+PYTHON_DOCSTRING       = NO
+JAVADOC_AUTOBRIEF      = YES
+
+# Mostrar el contrato de cada clase sin expandir la reflexión de Unreal ni requerir sus cabeceras generadas.
+ENABLE_PREPROCESSING   = YES
+MACRO_EXPANSION        = YES
+EXPAND_ONLY_PREDEF     = YES
+PREDEFINED             = WITH_EDITOR=1 WITH_DEV_AUTOMATION_TESTS=1 \
+                         "UCLASS(...)=" "UPROPERTY(...)=" "UFUNCTION(...)=" \
+                         "GENERATED_BODY()=" "NSLOCTEXT(...)=" \
+                         "IMPLEMENT_SIMPLE_AUTOMATION_TEST(name,path,flags)=class name { public: bool RunTest(const FString& Parameters); };"
+SEARCH_INCLUDES        = NO
+SOURCE_BROWSER         = YES
+HAVE_DOT               = NO
+GENERATE_HTML          = YES
+GENERATE_LATEX         = NO
+QUIET                  = YES
+WARN_IF_UNDOCUMENTED   = NO
+WARN_IF_DOC_ERROR      = YES
+WARN_IF_INCOMPLETE_DOC = YES
+WARN_AS_ERROR          = FAIL_ON_WARNINGS

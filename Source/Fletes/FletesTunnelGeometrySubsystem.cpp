@@ -1,18 +1,11 @@
 #include "FletesTunnelGeometrySubsystem.h"
 
-#include "Camera/CameraActor.h"
-#include "Components/StaticMeshComponent.h"
+#include "FletesHyperbolicView.h"
 #include "Engine/Engine.h"
-#include "Engine/PointLight.h"
-#include "Engine/StaticMesh.h"
-#include "Engine/StaticMeshActor.h"
 #include "Engine/TargetPoint.h"
-#include "Engine/TextRenderActor.h"
 #include "EngineUtils.h"
-#include "GameFramework/Character.h"
+#include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
-#include "GameFramework/PlayerStart.h"
-#include "ProceduralMeshComponent.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
@@ -22,14 +15,14 @@ DEFINE_LOG_CATEGORY_STATIC(LogFletesGeometry, Log, All);
 
 namespace
 {
-constexpr double SphereRadius = 72000.0;
 constexpr double TunnelHalfWidth = 670.0;
 constexpr double TunnelCeiling = 465.0;
-constexpr double MaxSurfaceCellSize = 350.0;
 const FName TunnelTag(TEXT("FB_TunelV28"));
 
+// East is the dirt road on the left in the map view ("Taller de Peter").
+// Highway is the paved branch on the right. West leads back to the starting area.
 enum EPortal : int32 { West, East, Highway };
-enum class EGeometryChange { None, Spherical, Euclidean };
+using FGeometryChange = TOptional<EFletesTunnelProjection>;
 
 struct FPortal
 {
@@ -64,7 +57,7 @@ struct FTunnel
 			|| FMath::PointDistToSegmentSquared(Flat, Junction, Portals[Highway].Center) <= FMath::Square(TunnelHalfWidth + 12.0);
 	}
 
-	EGeometryChange Traverse(const FVector& From, const FVector& To, const FVector& Junction, int32& Entry) const
+	FGeometryChange Traverse(const FVector& From, const FVector& To, const FVector& Junction, int32& Entry) const
 	{
 		struct FCrossing
 		{
@@ -93,7 +86,7 @@ struct FTunnel
 		}
 
 		Crossings.Sort([](const FCrossing& A, const FCrossing& B) { return A.Time < B.Time; });
-		EGeometryChange Change = EGeometryChange::None;
+		FGeometryChange Change;
 		for (const FCrossing& Crossing : Crossings)
 		{
 			if (Crossing.bEntering)
@@ -101,13 +94,14 @@ struct FTunnel
 				Entry = Crossing.Portal;
 				continue;
 			}
-			if (Entry == West && Crossing.Portal == East)
+			if (Entry != INDEX_NONE && Entry != Crossing.Portal)
 			{
-				Change = EGeometryChange::Spherical;
-			}
-			else if (Entry == East && Crossing.Portal == West)
-			{
-				Change = EGeometryChange::Euclidean;
+				switch (Crossing.Portal)
+				{
+				case West: Change = EFletesTunnelProjection::Euclidean; break;
+				case East: Change = EFletesTunnelProjection::Horosphere; break;
+				case Highway: Change = EFletesTunnelProjection::Poincare; break;
+				}
 			}
 			Entry = INDEX_NONE;
 		}
@@ -122,101 +116,6 @@ struct FTunnel
 	FPortal Portals[3];
 	FVector Bend;
 };
-
-struct FSurfaceSample
-{
-	double Height;
-	FVector Gradient;
-};
-
-FSurfaceSample SampleSphere(const FVector& Location, const FVector& Center)
-{
-	// Use the upper spherical cap. Extend the tangent outside the playable map
-	// so unexpected off-map positions still have a finite, reversible height.
-	const FVector Delta(Location.X - Center.X, Location.Y - Center.Y, 0.0);
-	const double Distance = Delta.Size2D();
-	const double SphericalDistance = FMath::Min(Distance, SphereRadius * 0.85);
-	const double Root = FMath::Sqrt(FMath::Square(SphereRadius) - FMath::Square(SphericalDistance));
-	const double Slope = -SphericalDistance / Root;
-	const double Height = -FMath::Square(SphericalDistance) / (SphereRadius + Root)
-		+ (Distance - SphericalDistance) * Slope;
-	return { Height, Delta.GetSafeNormal() * Slope };
-}
-
-void AddCurvedFace(
-	const FBox& Bounds, const FTransform& Transform, const FVector& SphereCenter, const FVector& FaceNormal,
-	TArray<FVector>& Vertices, TArray<int32>& Triangles, TArray<FVector>& Normals, TArray<FVector2D>& UVs)
-{
-	const FVector Extent = Bounds.GetExtent();
-	const FVector U = FaceNormal.X != 0.0 ? FVector::RightVector : FVector::ForwardVector;
-	const FVector V = FVector::CrossProduct(U, FaceNormal);
-	const FVector FaceCenter = Bounds.GetCenter() + FaceNormal * Extent;
-	const FVector SpanU = U * Extent * 2.0;
-	const FVector SpanV = V * Extent * 2.0;
-	const int32 Columns = FMath::Max(1, FMath::CeilToInt(Transform.TransformVector(SpanU).Size() / MaxSurfaceCellSize));
-	const int32 Rows = FMath::Max(1, FMath::CeilToInt(Transform.TransformVector(SpanV).Size() / MaxSurfaceCellSize));
-	const FVector WorldNormal = Transform.TransformVector(FaceNormal).GetSafeNormal();
-	const FVector Origin = Transform.GetLocation();
-	const int32 FirstVertex = Vertices.Num();
-
-	for (int32 Row = 0; Row <= Rows; ++Row)
-	{
-		const double VFraction = static_cast<double>(Row) / Rows;
-		for (int32 Column = 0; Column <= Columns; ++Column)
-		{
-			const double UFraction = static_cast<double>(Column) / Columns;
-			FVector Vertex = Transform.TransformPosition(FaceCenter + (UFraction - 0.5) * SpanU + (VFraction - 0.5) * SpanV);
-			const FSurfaceSample Sample = SampleSphere(Vertex, SphereCenter);
-			Vertex.Z += Sample.Height;
-			Vertices.Add(Vertex - Origin);
-			Normals.Add((WorldNormal - WorldNormal.Z * Sample.Gradient).GetSafeNormal());
-			UVs.Emplace(UFraction, VFraction);
-		}
-	}
-
-	const int32 Stride = Columns + 1;
-	const bool bMirrored = Transform.GetDeterminant() < 0.0;
-	for (int32 Row = 0; Row < Rows; ++Row)
-	{
-		for (int32 Column = 0; Column < Columns; ++Column)
-		{
-			const int32 TopLeft = FirstVertex + Row * Stride + Column;
-			const int32 TopRight = TopLeft + 1;
-			const int32 BottomLeft = TopLeft + Stride;
-			const int32 BottomRight = BottomLeft + 1;
-			if (bMirrored)
-			{
-				Triangles.Append({ TopLeft, BottomLeft, TopRight, TopRight, BottomLeft, BottomRight });
-			}
-			else
-			{
-				Triangles.Append({ TopLeft, TopRight, BottomLeft, TopRight, BottomRight, BottomLeft });
-			}
-		}
-	}
-}
-
-const UFletesTunnelGeometrySubsystem* GeometryFor(const AActor* Actor)
-{
-	const UWorld* World = Actor ? Actor->GetWorld() : nullptr;
-	return World ? World->GetSubsystem<UFletesTunnelGeometrySubsystem>() : nullptr;
-}
-
-const AActor* AttachmentRoot(const AActor* Actor)
-{
-	const AActor* Root = Actor;
-	while (const AActor* Parent = Root->GetAttachParentActor())
-	{
-		Root = Parent;
-	}
-	return Root;
-}
-
-bool IsWorldProp(const AActor& Actor)
-{
-	return Actor.IsA<AStaticMeshActor>() || Actor.IsA<ATextRenderActor>() || Actor.IsA<APointLight>()
-		|| Actor.IsA<ATargetPoint>() || Actor.IsA<APawn>() || Actor.IsA<ACameraActor>() || Actor.IsA<APlayerStart>();
-}
 }
 
 bool UFletesTunnelGeometrySubsystem::DoesSupportWorldType(EWorldType::Type WorldType) const
@@ -255,7 +154,7 @@ void UFletesTunnelGeometrySubsystem::Tick(float DeltaTime)
 		return;
 	}
 
-	const FVector Location = FromSphericalLocation(Pawn, Pawn->GetActorLocation());
+	const FVector Location = Pawn->GetActorLocation();
 	if (Pawn != TrackedPawn.Get())
 	{
 		TrackedPawn = Pawn;
@@ -272,11 +171,11 @@ void UFletesTunnelGeometrySubsystem::Tick(float DeltaTime)
 		EntryPortal = INDEX_NONE;
 		return;
 	}
-	const EGeometryChange Change = FTunnel(Junction).Traverse(PreviousLocation, Location, Junction, EntryPortal);
+	const FGeometryChange Change = FTunnel(Junction).Traverse(PreviousLocation, Location, Junction, EntryPortal);
 	PreviousLocation = Location;
-	if (Change != EGeometryChange::None)
+	if (Change.IsSet())
 	{
-		SetSpherical(Change == EGeometryChange::Spherical);
+		SetProjection(Change.GetValue());
 	}
 }
 
@@ -285,153 +184,33 @@ TStatId UFletesTunnelGeometrySubsystem::GetStatId() const
 	RETURN_QUICK_DECLARE_CYCLE_STAT(UFletesTunnelGeometrySubsystem, STATGROUP_Tickables);
 }
 
-double UFletesTunnelGeometrySubsystem::HeightOffset(const FVector& Location) const
+void UFletesTunnelGeometrySubsystem::OnWorldEndPlay(UWorld& InWorld)
 {
-	return SampleSphere(Location, Junction).Height;
+	SetProjection(EFletesTunnelProjection::Euclidean);
+	Super::OnWorldEndPlay(InWorld);
 }
 
-FVector UFletesTunnelGeometrySubsystem::GetEuclideanActorLocation(const AActor* Actor)
+void UFletesTunnelGeometrySubsystem::SetProjection(EFletesTunnelProjection NewProjection)
 {
-	if (!Actor)
-	{
-		return FVector::ZeroVector;
-	}
-	FVector Location = Actor->GetActorLocation();
-	if (const UFletesTunnelGeometrySubsystem* Geometry = GeometryFor(Actor); Geometry && Geometry->bSpherical)
-	{
-		Location.Z -= Geometry->HeightOffset(AttachmentRoot(Actor)->GetActorLocation());
-	}
-	return Location;
-}
-
-FVector UFletesTunnelGeometrySubsystem::ProjectActorLocation(const AActor* Actor, FVector Location)
-{
-	if (const UFletesTunnelGeometrySubsystem* Geometry = GeometryFor(Actor); Geometry && Geometry->bSpherical)
-	{
-		const AActor* Root = AttachmentRoot(Actor);
-		Location.Z += Geometry->HeightOffset(Root == Actor ? Location : Root->GetActorLocation());
-	}
-	return Location;
-}
-
-FVector UFletesTunnelGeometrySubsystem::FromSphericalLocation(const AActor* WorldContext, FVector Location)
-{
-	if (const UFletesTunnelGeometrySubsystem* Geometry = GeometryFor(WorldContext); Geometry && Geometry->bSpherical)
-	{
-		Location.Z -= Geometry->HeightOffset(Location);
-	}
-	return Location;
-}
-
-FVector UFletesTunnelGeometrySubsystem::ToSphericalLocation(const AActor* WorldContext, FVector Location)
-{
-	if (const UFletesTunnelGeometrySubsystem* Geometry = GeometryFor(WorldContext); Geometry && Geometry->bSpherical)
-	{
-		Location.Z += Geometry->HeightOffset(Location);
-	}
-	return Location;
-}
-
-void UFletesTunnelGeometrySubsystem::PrepareSurfaces()
-{
-	CurvedSurfaceHost = GetWorld()->SpawnActor<AActor>();
-	if (!CurvedSurfaceHost)
+	if (NewProjection == Projection)
 	{
 		return;
 	}
-
-	for (TActorIterator<AStaticMeshActor> It(GetWorld()); It; ++It)
+	// The two branches subdivide different pieces. Restore the original render
+	// state first even on a direct trip from one branch to the other.
+	if (HyperbolicView)
 	{
-		UStaticMeshComponent* Original = It->GetStaticMeshComponent();
-		const UStaticMesh* Mesh = Original ? Original->GetStaticMesh() : nullptr;
-		if (!Mesh || Original->Mobility != EComponentMobility::Static || It->GetAttachParentActor()
-			|| Original->Bounds.BoxExtent.GetMax() < 320.0 || Mesh->GetPathName() != TEXT("/Engine/BasicShapes/Cube.Cube"))
-		{
-			continue;
-		}
-
-		TArray<FVector> Vertices;
-		TArray<int32> Triangles;
-		TArray<FVector> Normals;
-		TArray<FVector2D> UVs;
-		const FTransform Transform = Original->GetComponentTransform();
-		for (const FVector& Face : { FVector::ForwardVector, -FVector::ForwardVector, FVector::RightVector,
-			-FVector::RightVector, FVector::UpVector, -FVector::UpVector })
-		{
-			AddCurvedFace(Mesh->GetBoundingBox(), Transform, Junction, Face, Vertices, Triangles, Normals, UVs);
-		}
-
-		UProceduralMeshComponent* Curved = NewObject<UProceduralMeshComponent>(CurvedSurfaceHost);
-		CurvedSurfaceHost->AddInstanceComponent(Curved);
-		Curved->SetWorldLocation(Transform.GetLocation());
-		Curved->SetMaterial(0, Original->GetMaterial(0));
-		Curved->SetCollisionObjectType(Original->GetCollisionObjectType());
-		Curved->SetCollisionResponseToChannels(Original->GetCollisionResponseToChannels());
-		Curved->SetGenerateOverlapEvents(Original->GetGenerateOverlapEvents());
-		Curved->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-		Curved->SetVisibility(false);
-		Curved->SetMobility(EComponentMobility::Static);
-		const ECollisionEnabled::Type Collision = Original->GetCollisionEnabled();
-		Curved->CreateMeshSection_LinearColor(0, Vertices, Triangles, Normals, UVs, {}, {}, Collision != ECollisionEnabled::NoCollision);
-		Curved->RegisterComponent();
-		Surfaces.Add({ Original, Curved, Collision, Original->IsVisible() && !It->IsHidden() });
+		HyperbolicView->Restore();
+		HyperbolicView.Reset();
 	}
-}
-
-void UFletesTunnelGeometrySubsystem::SetSpherical(bool bEnabled)
-{
-	if (bEnabled == bSpherical)
+	if (NewProjection != EFletesTunnelProjection::Euclidean)
 	{
-		return;
-	}
-	if (!CurvedSurfaceHost)
-	{
-		PrepareSurfaces();
-		if (Surfaces.IsEmpty())
-		{
-			UE_LOG(LogFletesGeometry, Warning, TEXT("No se encontraron superficies para curvar en el mapa."));
-			return;
-		}
+		HyperbolicView = FSceneViewExtensions::NewExtension<FFletesHyperbolicView>(GetWorld(), Junction.Z, NewProjection);
 	}
 
-	TSet<const USceneComponent*> ReplacedRoots;
-	for (const FSurface& Surface : Surfaces)
-	{
-		UStaticMeshComponent* Original = Surface.Original.Get();
-		UProceduralMeshComponent* Curved = Surface.Curved.Get();
-		if (!Original || !Curved)
-		{
-			continue;
-		}
-		ReplacedRoots.Add(Original);
-		Original->SetVisibility(!bEnabled && Surface.bVisible);
-		Original->SetCollisionEnabled(bEnabled ? ECollisionEnabled::NoCollision : Surface.Collision);
-		Curved->SetVisibility(bEnabled && Surface.bVisible);
-		Curved->SetCollisionEnabled(bEnabled ? Surface.Collision : ECollisionEnabled::NoCollision);
-	}
-
-	for (TActorIterator<AActor> It(GetWorld()); It; ++It)
-	{
-		AActor& Actor = **It;
-		USceneComponent* Root = Actor.GetRootComponent();
-		if (!Root || Actor.GetAttachParentActor() || Actor.ActorHasTag(TunnelTag)
-			|| ReplacedRoots.Contains(Root) || !IsWorldProp(Actor))
-		{
-			continue;
-		}
-		FVector Location = Actor.GetActorLocation();
-		Location.Z += (bEnabled ? 1.0 : -1.0) * HeightOffset(Location);
-		if (ACharacter* Character = Cast<ACharacter>(&Actor))
-		{
-			Character->SetBase(static_cast<UPrimitiveComponent*>(nullptr));
-		}
-		Root->SetMobility(EComponentMobility::Movable);
-		Actor.SetActorLocation(Location, false, nullptr, ETeleportType::TeleportPhysics);
-	}
-
-	bSpherical = bEnabled;
-	UE_LOG(LogFletesGeometry, Display, TEXT("Geometría %s (%d superficies, radio %.0f cm)."),
-		bEnabled ? TEXT("esférica") : TEXT("euclidiana"), Surfaces.Num(), SphereRadius);
+	Projection = NewProjection;
+	UE_LOG(LogFletesGeometry, Display, TEXT("Proyección del túnel = %s"),
+		*UEnum::GetValueAsString(Projection));
 }
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -441,13 +220,19 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FFletesTunnelGeometryTest, "Fletes.Tunnel.Geome
 bool FFletesTunnelGeometryTest::RunTest(const FString& Parameters)
 {
 	const FVector Center(11020, 3240, 0);
-	const FVector LevelPoint(41000, -4200, 175);
-	const double Height = SampleSphere(LevelPoint, Center).Height;
-	const FVector GroundPoint(LevelPoint.X, LevelPoint.Y, Height);
-	const FVector SphereCenter = Center - FVector(0, 0, SphereRadius);
-	TestTrue(TEXT("The ground sample lies on the sphere"), FMath::IsNearlyEqual(FVector::Dist(GroundPoint, SphereCenter), SphereRadius));
-	TestTrue(TEXT("Projection and inverse preserve height"), FMath::IsNearlyEqual(LevelPoint.Z + Height - Height, LevelPoint.Z));
-	TestEqual(TEXT("The tunnel junction remains at the tangent point"), SampleSphere(Center, Center).Height, 0.0);
+	const FFletesKleinProjection Projection{ Center, 10000.0 };
+	TestTrue(TEXT("The camera is the fixed point"), Projection.Project(Center).Equals(Center));
+	const FVector FarPoint = Center + FVector(20000, 0, 0);
+	const FVector K = Projection.Project(FarPoint) - Center;
+	TestTrue(TEXT("The far end of the road is inside the Klein ball"), K.Size() < Projection.EyeHeight);
+	TestTrue(TEXT("At two radii the ground rises to 45 degrees"), K.Equals(FVector(20000, 0, 20000) / 3.0));
+	const FVector Prop = Center + FVector(12400, 2700, 180);
+	const FMatrix Local = Projection.LocalProjection(Prop);
+	TestTrue(TEXT("The prop center matches the projected surface"), FVector(Local.TransformPosition(Prop)).Equals(Projection.Project(Prop)));
+	const FVector Tangent = Projection.Project(Prop + FVector::ForwardVector) - Projection.Project(Prop - FVector::ForwardVector);
+	TestTrue(TEXT("The differential matches the projected direction"), FVector(Local.TransformVector(FVector::ForwardVector)).Equals(Tangent * 0.5));
+	TestTrue(TEXT("The projected normal is perpendicular to the surface"),
+		FMath::IsNearlyZero(FVector::DotProduct(Projection.ProjectNormal(Prop, FVector::UpVector), Tangent), 1e-7));
 
 	const FTunnel Tunnel(Center);
 	const auto AtPortal = [&Tunnel](EPortal Portal, double Distance, double HeightAboveGround = 100.0)
@@ -455,21 +240,70 @@ bool FFletesTunnelGeometryTest::RunTest(const FString& Parameters)
 		return Tunnel.Portals[Portal].Center + Tunnel.Portals[Portal].Outward * Distance + FVector(0, 0, HeightAboveGround);
 	};
 	int32 Entry = INDEX_NONE;
-	const auto Advance = [this, &Tunnel, &Center, &Entry](const TCHAR* Name, const FVector& A, const FVector& B, EGeometryChange Expected)
+	const auto Advance = [this, &Tunnel, &Center, &Entry](const TCHAR* Name, const FVector& A, const FVector& B, FGeometryChange Expected)
 	{
 		TestTrue(Name, Tunnel.Traverse(A, B, Center, Entry) == Expected);
 	};
-	Advance(TEXT("West entry waits"), AtPortal(West, 100), AtPortal(West, -100), EGeometryChange::None);
-	Advance(TEXT("East exit activates spherical geometry"), AtPortal(East, -100), AtPortal(East, 100), EGeometryChange::Spherical);
-	Advance(TEXT("East entry waits"), AtPortal(East, 100), AtPortal(East, -100), EGeometryChange::None);
-	Advance(TEXT("West exit restores Euclidean geometry"), AtPortal(West, -100), AtPortal(West, 100), EGeometryChange::Euclidean);
-	Advance(TEXT("Re-enter west"), AtPortal(West, 100), AtPortal(West, -100), EGeometryChange::None);
-	Advance(TEXT("A U-turn does not switch geometry"), AtPortal(West, -100), AtPortal(West, 100), EGeometryChange::None);
-	Advance(TEXT("Enter west again"), AtPortal(West, 100), AtPortal(West, -100), EGeometryChange::None);
-	Advance(TEXT("The highway branch does not switch geometry"), AtPortal(Highway, -100), AtPortal(Highway, 100), EGeometryChange::None);
+	Advance(TEXT("West entry waits"), AtPortal(West, 100), AtPortal(West, -100), {});
+	Advance(TEXT("East exit activates hyperbolic geometry"), AtPortal(East, -100), AtPortal(East, 100), EFletesTunnelProjection::Horosphere);
+	Advance(TEXT("East entry waits"), AtPortal(East, 100), AtPortal(East, -100), {});
+	Advance(TEXT("West exit restores Euclidean geometry"), AtPortal(West, -100), AtPortal(West, 100), EFletesTunnelProjection::Euclidean);
+	Advance(TEXT("Re-enter west"), AtPortal(West, 100), AtPortal(West, -100), {});
+	Advance(TEXT("A U-turn does not switch geometry"), AtPortal(West, -100), AtPortal(West, 100), {});
+	Advance(TEXT("Enter west again"), AtPortal(West, 100), AtPortal(West, -100), {});
+	Advance(TEXT("The highway exit activates the disk"), AtPortal(Highway, -100), AtPortal(Highway, 100), EFletesTunnelProjection::Poincare);
 	TestEqual(TEXT("The highway exit clears the entry"), Entry, INDEX_NONE);
-	Advance(TEXT("Travelling above the west roof does not count"), AtPortal(West, 100, 600), AtPortal(West, -100, 600), EGeometryChange::None);
-	Advance(TEXT("East exit after bypassing does not count"), AtPortal(East, -100), AtPortal(East, 100), EGeometryChange::None);
+	Advance(TEXT("Enter from highway"), AtPortal(Highway, 100), AtPortal(Highway, -100), {});
+	Advance(TEXT("Turn around on highway"), AtPortal(Highway, -100), AtPortal(Highway, 100), {});
+	Advance(TEXT("Return via highway"), AtPortal(Highway, 100), AtPortal(Highway, -100), {});
+	Advance(TEXT("Highway to west restores the standard view"), AtPortal(West, -100), AtPortal(West, 100), EFletesTunnelProjection::Euclidean);
+	Advance(TEXT("Travelling above the west roof does not count"), AtPortal(West, 100, 600), AtPortal(West, -100, 600), {});
+	Advance(TEXT("East exit after bypassing does not count"), AtPortal(East, -100), AtPortal(East, 100), {});
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FFletesPoincareTest, "Fletes.Tunnel.Poincare",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FFletesPoincareTest::RunTest(const FString& Parameters)
+{
+	const FVector Origin(11020, 3240, 70);
+	const double Radius = 2600;
+	const FFletesPoincareProjection Disk{ Origin, Radius };
+	TestTrue(TEXT("The center has unit scale"), Disk.LocalProjection(Origin).Equals(FMatrix::Identity));
+	double Previous = 0.0;
+	for (double D : { 0.01, 0.5, 1.0, 2.0, 4.0, 9.0 })
+	{
+		const FVector Point = Origin + FVector(Radius * D, 0, 0);
+		const FVector P = Disk.Project(Point);
+		const double Distance = FVector::Dist(P, Origin);
+		TestTrue(TEXT("Every ground point stays level"), P.Z == Origin.Z);
+		TestTrue(TEXT("Distance increases towards a finite horizon"), Distance > Previous && Distance < 2 * Radius);
+		TestTrue(TEXT("The disk preserves radial hyperbolic distance"),
+			FMath::IsNearlyEqual(FMath::Loge((2 * Radius + Distance) / (2 * Radius - Distance)), D, 1.e-8));
+		const double LocalScale = 1.0 - FMath::Square(Distance / (2 * Radius));
+		const FVector Top = Disk.Project(Point + FVector(0, 0, 300));
+		TestTrue(TEXT("Height falls with the conformal scale"), FMath::IsNearlyEqual(Top.Z - Origin.Z, 300 * LocalScale));
+		const FMatrix Prop = Disk.AssemblyProjection(Point);
+		TestTrue(TEXT("Isolated props keep their proportions"), FMath::IsNearlyEqual(
+			FVector(Prop.TransformVector(FVector::RightVector)).Size(), LocalScale));
+		const FMatrix Hill = Disk.AssemblyProjection(Point, 4000);
+		TestTrue(TEXT("The projected hill fits in the disk"), FVector::Dist2D(Origin,
+			FVector(Hill.TransformPosition(Point + FVector(4000, 0, 0)))) <= 2 * Radius + 1.e-6);
+		Previous = Distance;
+	}
+
+	const FVector Point = Origin + FVector(3500, -2300, 500);
+	const FMatrix Local = Disk.LocalProjection(Point);
+	FVector Projected, Normal;
+	Disk.ProjectVertex(Point, FVector::UpVector, Projected, Normal);
+	TestTrue(TEXT("The local transform and the surface agree"), FVector(Local.TransformPosition(Point)).Equals(Projected));
+	for (const FVector& Axis : { FVector::ForwardVector, FVector::RightVector })
+	{
+		const FVector Tangent = (Disk.Project(Point + Axis) - Disk.Project(Point - Axis)) * 0.5;
+		TestTrue(TEXT("The transformed tangent follows the surface"), FVector(Local.TransformVector(Axis)).Equals(Tangent, 1.e-6));
+		TestTrue(TEXT("The normal is perpendicular"), FMath::IsNearlyZero(FVector::DotProduct(Normal, Tangent), 1.e-6));
+	}
 	return true;
 }
 
@@ -487,7 +321,7 @@ bool FFletesTunnelPlayTest::RunTest(const FString& Parameters)
 			break;
 		}
 	}
-	if (!TestNotNull(TEXT("A packaged game world is running"), PlayWorld))
+	if (!TestNotNull(TEXT("A game world is running"), PlayWorld))
 	{
 		return false;
 	}
@@ -523,7 +357,7 @@ bool FFletesTunnelPlayTest::RunTest(const FString& Parameters)
 	const FTransform OriginalPawn = Pawn->GetActorTransform();
 	const auto Move = [Pawn, Geometry](const FVector& FlatLocation)
 	{
-		Pawn->SetActorLocation(Geometry->ToSphericalLocation(Pawn, FlatLocation), false, nullptr, ETeleportType::TeleportPhysics);
+		Pawn->SetActorLocation(FlatLocation, false, nullptr, ETeleportType::TeleportPhysics);
 		Geometry->Tick(0.0f);
 	};
 	const auto Traverse = [&Move](const FVector& A, const FVector& B)
@@ -535,7 +369,7 @@ bool FFletesTunnelPlayTest::RunTest(const FString& Parameters)
 		}
 	};
 	const FVector Probe(44300, 18000, 0);
-	const auto CheckGround = [this, PlayWorld, &Probe](double ExpectedZ)
+	const auto CheckGround = [this, PlayWorld, &Probe]()
 	{
 		FHitResult Hit;
 		const bool bHit = PlayWorld->LineTraceSingleByChannel(Hit, Probe + FVector(0, 0, 12000),
@@ -543,25 +377,49 @@ bool FFletesTunnelPlayTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("The ground remains collidable"), bHit);
 		if (bHit)
 		{
-			TestTrue(TEXT("Ground collision follows the visible surface"), FMath::IsNearlyEqual(Hit.ImpactPoint.Z, ExpectedZ, 2.0));
+			TestTrue(TEXT("Ground collision remains at its original height"), FMath::IsNearlyZero(Hit.ImpactPoint.Z, 2.0));
 		}
 	};
 
 	Move(WestOutside);
-	CheckGround(0.0);
+	TestFalse(TEXT("The game starts in Euclidean space"), Geometry->IsHyperbolic());
+	CheckGround();
+	const FVector HighwayOutside = Tunnel.Portals[Highway].Center + Tunnel.Portals[Highway].Outward * 110.0 + AboveGround;
 	Traverse(WestOutside, Bend);
 	Traverse(Bend, Junction);
+	Traverse(Junction, HighwayOutside);
+	TestTrue(TEXT("Highway exit activates the disk"), Geometry->GetProjection() == EFletesTunnelProjection::Poincare);
+	CheckGround();
+	Traverse(HighwayOutside, Junction);
+	Traverse(Junction, Bend);
+	TestTrue(TEXT("Keep the disk until the return is complete"), Geometry->GetProjection() == EFletesTunnelProjection::Poincare);
+	Traverse(Bend, WestOutside);
+	TestFalse(TEXT("Returning from highway restores the standard view"), Geometry->IsHyperbolic());
+	CheckGround();
+	Traverse(WestOutside, Bend);
+	Traverse(Bend, Junction);
+	TestFalse(TEXT("Inside the tunnel the view is still Euclidean"), Geometry->IsHyperbolic());
 	Traverse(Junction, EastOutside);
-	const double SphereZ = SampleSphere(Probe, Center).Height;
-	TestTrue(TEXT("Player crossing activated the spherical cap"),
-		FMath::IsNearlyEqual(Geometry->ToSphericalLocation(Pawn, Probe).Z, SphereZ));
-	CheckGround(SphereZ);
+	TestTrue(TEXT("Workshop exit keeps the original projection"), Geometry->GetProjection() == EFletesTunnelProjection::Horosphere);
+	TestTrue(TEXT("Projection does not move the player"), Pawn->GetActorLocation().Equals(EastOutside, 0.1));
+	CheckGround();
+
+	Traverse(EastOutside, Junction);
+	Traverse(Junction, EastOutside);
+	TestTrue(TEXT("A U-turn at the workshop exit keeps the projection"), Geometry->IsHyperbolic());
+	Traverse(EastOutside, Junction);
+	Traverse(Junction, HighwayOutside);
+	TestTrue(TEXT("Workshop to highway switches to the disk"), Geometry->GetProjection() == EFletesTunnelProjection::Poincare);
+	Traverse(HighwayOutside, Junction);
+	Traverse(Junction, EastOutside);
+	TestTrue(TEXT("Highway to workshop restores the original projection"), Geometry->GetProjection() == EFletesTunnelProjection::Horosphere);
 
 	Traverse(EastOutside, Junction);
 	Traverse(Junction, Bend);
+	TestTrue(TEXT("The return journey keeps the projection until the exit"), Geometry->IsHyperbolic());
 	Traverse(Bend, WestOutside);
-	TestEqual(TEXT("Returning through the tunnel restored flat coordinates"), Geometry->ToSphericalLocation(Pawn, Probe).Z, 0.0);
-	CheckGround(0.0);
+	TestFalse(TEXT("Returning through the tunnel restores the standard view"), Geometry->IsHyperbolic());
+	CheckGround();
 	Pawn->SetActorTransform(OriginalPawn, false, nullptr, ETeleportType::TeleportPhysics);
 	Geometry->Tick(0.0f);
 	return true;

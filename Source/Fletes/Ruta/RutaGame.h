@@ -1,0 +1,169 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/GameModeBase.h"
+#include "GameFramework/PlayerController.h"
+#include "RutaManifest.h"
+#include "RutaGame.generated.h"
+
+class ARutaPickup;
+class ARutaMover;
+class ARutaJob;
+
+/** @brief Define el personaje, el controlador y la interfaz de Paso del Pino. */
+UCLASS()
+class ARutaMode : public AGameModeBase
+{
+	GENERATED_BODY()
+
+public:
+	/** @brief Selecciona las clases que usa la partida individual. */
+	ARutaMode();
+};
+
+/** @brief Punto físico de la siguiente acción y condiciones para ejecutarla. */
+struct FRutaInteraction
+{
+	FVector Target = FVector::ZeroVector;
+	bool bInReach = false;
+};
+
+/** @brief Información que necesita la interfaz para mostrar el objetivo actual. */
+struct FRutaPrompt
+{
+	FString Task;
+	FString Action;
+	FVector Target = FVector::ZeroVector;
+};
+
+/** @brief Coordina el encargo y transfiere el control entre el fletero y su camioneta. */
+UCLASS()
+class ARutaController : public APlayerController
+{
+	GENERATED_BODY()
+
+public:
+	/** @brief Resuelve la malla que se compartirá entre los cajones del encargo. */
+	ARutaController();
+
+	/** @brief Localiza el encargo del mapa y crea la camioneta y la carga una sola vez. */
+	virtual void BeginPlay() override;
+
+	/** @brief Vincula las acciones discretas y habilita las opciones de pausa. */
+	virtual void SetupInputComponent() override;
+
+	/**
+	 * @brief Actualiza cámara y movimiento continuos o cede el control a la prueba.
+	 * @param Dt Segundos desde el cuadro anterior.
+	 */
+	virtual void PlayerTick(float Dt) override;
+
+	/**
+	 * @brief Alinea la cámara con el actor que acaba de recibir el control.
+	 * @param InPawn Personaje o camioneta de la partida.
+	 */
+	virtual void OnPossess(APawn* InPawn) override;
+
+	/** @brief Indica si los actores necesarios están disponibles para jugar. */
+	bool Ready() const;
+
+	/** @brief Indica si el jugador está al volante. */
+	bool Driving() const;
+
+	/** @brief Construye la indicación de la etapa actual para la interfaz. */
+	FRutaPrompt Prompt() const;
+
+	/** @brief Devuelve el estado del encargo para consultas de solo lectura. */
+	const FRutaManifest& Manifest() const { return Freight; }
+
+	/** @brief Devuelve la camioneta del encargo, si ya fue creada. */
+	const ARutaPickup* Vehicle() const { return Truck; }
+
+	/** @brief Devuelve los puntos y el destino definidos en el nivel. */
+	const ARutaJob* Job() const { return Route; }
+
+private:
+	/** @brief Comprueba si la entrada manual está habilitada en esta partida. */
+	bool CanInteract() const;
+
+	/** @brief Calcula el punto de carga y su alcance sin generar textos de interfaz. */
+	FRutaInteraction Interaction() const;
+
+	/** @brief Mueve el cajón correspondiente si la acción es válida. */
+	void Cargo();
+
+	/** @brief Sube a la camioneta o busca un lugar despejado para bajar. */
+	void UseTruck();
+
+	/** @brief Recupera la camioneta en el punto de ruta más cercano. */
+	void Recover();
+
+	/**
+	 * @brief Orienta la camioneta según los puntos vecinos y recoloca al fletero a pie.
+	 * @param Index Índice válido dentro de la ruta del encargo.
+	 */
+	void ReturnToRoad(int32 Index);
+
+	/**
+	 * @brief Distribuye los cajones alrededor del centro del playón.
+	 * @param bDelivery Selecciona el destino si es verdadero o el origen en otro caso.
+	 * @param Index Posición del cajón en el encargo, desde cero.
+	 * @return Posición mundial en centímetros.
+	 */
+	FVector Slot(bool bDelivery, int32 Index) const;
+
+	/** @brief Comprueba proximidad, orientación de la chata y manos libres para subir. */
+	bool CanEnter() const;
+
+	/** @brief Indica si la caja de la camioneta llegó al área de descarga. */
+	bool NearStore() const;
+
+	/**
+	 * @brief Prueba las dos puertas y luego el portón como puntos de salida.
+	 * @return Verdadero si reubicó al fletero sobre suelo transitable y sin obstáculos.
+	 */
+	bool PlaceDriver();
+
+	/** @brief Alterna entre partida y pausa. */
+	void TogglePause();
+
+	/** @brief Sale del juego si se abrió el menú de pausa. */
+	void QuitFromPause();
+
+	/** @brief Reinicia desde el menú o recupera el vehículo durante el viaje. */
+	void HandleReset();
+
+	/** @brief Permite repetir el viaje una vez entregado el último cajón. */
+	void RepeatTrip();
+
+	UPROPERTY()
+	TObjectPtr<ARutaMover> Driver;
+
+	UPROPERTY()
+	TObjectPtr<ARutaPickup> Truck;
+
+	UPROPERTY()
+	TObjectPtr<ARutaJob> Route;
+
+	UPROPERTY()
+	TObjectPtr<class UStaticMesh> Crate;
+
+	UPROPERTY()
+	TArray<TObjectPtr<class AStaticMeshActor>> Boxes;
+
+	FRutaManifest Freight;
+	float Orbit = 0;
+	float Pitch = -15;
+
+#if WITH_DEV_AUTOMATION_TESTS
+	friend class FRutaDriveCheck;
+
+	/**
+	 * @brief Libera el recorrido de prueba al abandonar el nivel.
+	 * @param Reason Motivo de finalización indicado por Unreal.
+	 */
+	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
+
+	TSharedPtr<class FRutaDriveCheck> Check;
+#endif
+};

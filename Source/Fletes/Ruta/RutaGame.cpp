@@ -1,0 +1,474 @@
+#include "RutaGame.h"
+
+#include "RutaHUD.h"
+#include "RutaLevel.h"
+#include "RutaMover.h"
+#include "RutaPickup.h"
+#include "Components/CapsuleComponent.h"
+#include "Components/InputComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/StaticMeshActor.h"
+#include "EngineUtils.h"
+#include "GameFramework/PlayerInput.h"
+#include "Kismet/GameplayStatics.h"
+#include "Kismet/KismetSystemLibrary.h"
+#include "UObject/ConstructorHelpers.h"
+#if WITH_DEV_AUTOMATION_TESTS
+#include "RutaDriveCheck.h"
+#endif
+
+namespace
+{
+	// Distancias en cm respecto del centro de la cabina y de la caja.
+	constexpr double MaxCabHeightCm = 210;
+	constexpr double MaxCabLengthCm = 326;
+	constexpr double MaxCabWidthCm = 253;
+	constexpr double MinTruckUpZ = 0.55;
+	constexpr double BedReachCm = 227;
+	constexpr double CrateReachCm = 175;
+	constexpr double VerticalReachCm = 160;
+	constexpr double CrateSpacingCm = 103;
+	constexpr double MinGroundNormalZ = 0.7;
+	constexpr float DefaultPitchDegrees = -15.f;
+	constexpr float MouseYawScale = 0.22f;
+	constexpr float MousePitchScale = 0.19f;
+} // namespace
+
+ARutaMode::ARutaMode()
+{
+	DefaultPawnClass = ARutaMover::StaticClass();
+	PlayerControllerClass = ARutaController::StaticClass();
+	HUDClass = ARutaHUD::StaticClass();
+}
+
+ARutaController::ARutaController()
+{
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> Box(TEXT("/Game/Ruta/Modelos/Cajon/StaticMeshes/Cajon"));
+	Crate = Box.Object;
+}
+
+void ARutaController::OnPossess(APawn* InPawn)
+{
+	Super::OnPossess(InPawn);
+
+	if (ARutaMover* Walker = Cast<ARutaMover>(InPawn))
+	{
+		Driver = Walker;
+	}
+
+	Pitch = DefaultPitchDegrees;
+	Orbit = 0;
+	SetControlRotation(FRotator(Pitch, InPawn->GetActorRotation().Yaw, 0));
+}
+
+void ARutaController::SetupInputComponent()
+{
+	Super::SetupInputComponent();
+	InputComponent->BindKey(EKeys::G, IE_Pressed, this, &ARutaController::Cargo);
+	InputComponent->BindKey(EKeys::E, IE_Pressed, this, &ARutaController::UseTruck);
+	InputComponent->BindKey(EKeys::Enter, IE_Pressed, this, &ARutaController::RepeatTrip);
+	InputComponent->BindKey(EKeys::Escape, IE_Pressed, this, &ARutaController::TogglePause).bExecuteWhenPaused = true;
+	InputComponent->BindKey(EKeys::P, IE_Pressed, this, &ARutaController::TogglePause).bExecuteWhenPaused = true;
+	InputComponent->BindKey(EKeys::Q, IE_Pressed, this, &ARutaController::QuitFromPause).bExecuteWhenPaused = true;
+	InputComponent->BindKey(EKeys::R, IE_Pressed, this, &ARutaController::HandleReset).bExecuteWhenPaused = true;
+}
+
+void ARutaController::TogglePause()
+{
+	SetPause(!UGameplayStatics::IsGamePaused(this));
+}
+
+void ARutaController::QuitFromPause()
+{
+
+	if (UGameplayStatics::IsGamePaused(this))
+	{
+		UKismetSystemLibrary::QuitGame(this, this, EQuitPreference::Quit, false);
+	}
+
+}
+
+void ARutaController::HandleReset()
+{
+
+	if (UGameplayStatics::IsGamePaused(this))
+	{
+		UGameplayStatics::OpenLevel(this, FName(*UGameplayStatics::GetCurrentLevelName(this)));
+	}
+	else if (CanInteract())
+	{
+		Recover();
+	}
+
+}
+
+void ARutaController::RepeatTrip()
+{
+
+	if (CanInteract() && Freight.Step() == ERutaStep::Complete)
+	{
+		UGameplayStatics::OpenLevel(this, FName(*UGameplayStatics::GetCurrentLevelName(this)));
+	}
+
+}
+
+void ARutaController::BeginPlay()
+{
+	Super::BeginPlay();
+
+	for (TActorIterator<ARutaJob> It(GetWorld()); It; ++It)
+	{
+		Route = *It;
+		break;
+	}
+
+	if (!ensure(Route && Route->Road.Num() >= 2 && Crate))
+	{
+		return;
+	}
+
+	FActorSpawnParameters Params;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	Truck = GetWorld()->SpawnActor<ARutaPickup>(
+	    ARutaPickup::StaticClass(), Route->GetActorLocation() + FVector(0, 0, 21), Route->GetActorRotation(), Params);
+
+	if (!ensure(IsValid(Truck)))
+	{
+		return;
+	}
+
+	Truck->Park(true);
+
+	for (int32 I = 0; I < FRutaManifest::Capacity; ++I)
+	{
+		auto* Box = GetWorld()->SpawnActor<AStaticMeshActor>(AStaticMeshActor::StaticClass(), Slot(false, I),
+		                                                     FRotator::ZeroRotator, Params);
+
+		if (!ensure(IsValid(Box)))
+		{
+			return;
+		}
+
+		auto* Mesh = Box->GetStaticMeshComponent();
+		Mesh->SetMobility(EComponentMobility::Movable);
+		Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Mesh->SetStaticMesh(Crate);
+		Boxes.Add(Box);
+	}
+
+	SetInputMode(FInputModeGameOnly());
+#if WITH_DEV_AUTOMATION_TESTS
+
+	if (FParse::Param(FCommandLine::Get(), TEXT("RutaCheck")))
+	{
+		Check = MakeShared<FRutaDriveCheck>();
+	}
+
+#endif
+}
+
+bool ARutaController::Ready() const
+{
+	return IsValid(Driver) && IsValid(Truck) && IsValid(Route) && GetPawn() && Boxes.Num() == FRutaManifest::Capacity;
+}
+
+bool ARutaController::CanInteract() const
+{
+	return Ready() && !UGameplayStatics::IsGamePaused(this);
+}
+
+bool ARutaController::Driving() const
+{
+	return Truck && GetPawn() == Truck;
+}
+
+FVector ARutaController::Slot(bool bDelivery, int32 Index) const
+{
+	const double Center = (FRutaManifest::Capacity - 1) * 0.5;
+	// Los playones están 7 cm por encima del plano usado para las colisiones.
+	return (bDelivery ? Route->Delivery : Route->Pickup) + FVector((Index - Center) * CrateSpacingCm, 0, 7);
+}
+
+bool ARutaController::CanEnter() const
+{
+	const FVector Local = Truck->GetActorTransform().InverseTransformPosition(Driver->GetActorLocation());
+	return !Freight.Carrying() && FMath::Abs(Local.Z) < MaxCabHeightCm && FMath::Abs(Local.X) < MaxCabLengthCm &&
+	       FMath::Abs(Local.Y) < MaxCabWidthCm && Truck->GetActorUpVector().Z > MinTruckUpZ;
+}
+
+bool ARutaController::NearStore() const
+{
+	return FVector::Dist2D(Truck->Bed(), Route->Delivery) < Route->ParkingRadiusCm;
+}
+
+FRutaInteraction ARutaController::Interaction() const
+{
+	FRutaInteraction Result;
+	const ERutaStep Step = Freight.Step();
+
+	if (Step == ERutaStep::Complete || Driving() || (Step == ERutaStep::Unload && !NearStore()))
+	{
+		return Result;
+	}
+
+	const bool bBed = Step == ERutaStep::Load || Step == ERutaStep::Unload;
+	Result.Target = bBed ? Truck->Bed() : Slot(Step == ERutaStep::Deliver, Freight.BoxIndex());
+	const FVector Here = Driver->GetActorLocation();
+	Result.bInReach = FVector::Dist2D(Here, Result.Target) < (bBed ? BedReachCm : CrateReachCm) &&
+	                  FMath::Abs(Here.Z - Result.Target.Z) < VerticalReachCm;
+	return Result;
+}
+
+FRutaPrompt ARutaController::Prompt() const
+{
+	FRutaPrompt PromptData;
+	const auto Step = Freight.Step();
+
+	if (Step == ERutaStep::Complete)
+	{
+		PromptData.Task = TEXT("¡Flete entregado!");
+		PromptData.Action = TEXT("[ENTER]   Hacer otro viaje");
+		return PromptData;
+	}
+
+	const bool bTravel = Step == ERutaStep::Unload && !NearStore();
+
+	if (Driving() || bTravel)
+	{
+		const bool bDestination = Step == ERutaStep::Unload;
+		PromptData.Target = bDestination ? Route->Delivery : Route->Pickup;
+		PromptData.Task = bDestination ? Route->Destination.ToString() : TEXT("Volvé al galpón");
+
+		if (!Driving())
+		{
+			PromptData.Target = Truck->GetActorLocation();
+			PromptData.Action = CanEnter() ? TEXT("[E]   Subir a la chata") : TEXT("Acercate a la chata");
+		}
+		else if (FVector::Dist2D(Truck->Bed(), PromptData.Target) < Route->ParkingRadiusCm)
+		{
+			PromptData.Action = Truck->Stopped() ? TEXT("[E]   Bajar") : TEXT("Frená junto al playón");
+		}
+		else
+		{
+			PromptData.Action = TEXT("Seguí el camino hasta el playón");
+		}
+
+		return PromptData;
+	}
+
+	const FRutaInteraction Point = Interaction();
+	PromptData.Target = Point.Target;
+
+	switch (Step)
+	{
+	case ERutaStep::Collect:
+		PromptData.Task = TEXT("Buscá un cajón");
+		PromptData.Action = Point.bInReach ? TEXT("[G]   Levantar cajón") : TEXT("Acercate al cajón marcado");
+		break;
+	case ERutaStep::Load:
+		PromptData.Task = TEXT("Cargá la chata");
+		PromptData.Action = Point.bInReach ? TEXT("[G]   Cargar cajón") : TEXT("Llevalo a la caja de la chata");
+		break;
+	case ERutaStep::Unload:
+		PromptData.Task = TEXT("Descargá la chata");
+		PromptData.Action = Point.bInReach ? TEXT("[G]   Retirar cajón") : TEXT("Acercate a la caja de la chata");
+		break;
+	case ERutaStep::Deliver:
+		PromptData.Task = TEXT("Entregá el cajón");
+		PromptData.Action = Point.bInReach ? TEXT("[G]   Dejar cajón") : TEXT("Llevalo al playón verde");
+		break;
+	default:
+		break;
+	}
+
+	return PromptData;
+}
+
+void ARutaController::Cargo()
+{
+
+	if (!CanInteract())
+	{
+		return;
+	}
+
+	const ERutaStep Step = Freight.Step();
+	const int32 I = Freight.BoxIndex();
+
+	if (!Boxes.IsValidIndex(I) || !IsValid(Boxes[I]) || !Freight.Advance(Interaction().bInReach, Driving()))
+	{
+		return;
+	}
+
+	auto* Box = Boxes[I].Get();
+	Driver->Carry(Freight.Carrying());
+	Truck->PlayBoxSound(Freight.Carrying());
+
+	if (Freight.Carrying())
+	{
+		Box->AttachToActor(Driver, FAttachmentTransformRules::SnapToTargetNotIncludingScale);
+		Box->SetActorRelativeLocation(FVector(47, 0, 7));
+		Box->SetActorRelativeRotation(FRotator(0, 90, 0));
+	}
+	else if (Step == ERutaStep::Load)
+	{
+		Box->AttachToActor(Truck, FAttachmentTransformRules::SnapToTargetNotIncludingScale);
+		// El piso está a 115 cm. Los cajones se cargan desde la cabina hacia el portón.
+		Box->SetActorRelativeLocation(FVector(-59 - 71 * I, 0, 115));
+	}
+	else
+	{
+		Box->DetachFromActor(FDetachmentTransformRules::KeepWorldTransform);
+		Box->SetActorLocationAndRotation(Slot(true, I), FRotator::ZeroRotator);
+	}
+
+}
+
+bool ARutaController::PlaceDriver()
+{
+	const FRotationMatrix Frame(FRotator(0, Truck->GetActorRotation().Yaw, 0));
+	// Dejar 1 cm alrededor de la cápsula y 4 cm de despeje sobre el suelo.
+	const auto* Capsule = Driver->GetCapsuleComponent();
+	const float HalfHeight = Capsule->GetScaledCapsuleHalfHeight();
+	const auto Clearance = FCollisionShape::MakeCapsule(Capsule->GetScaledCapsuleRadius() + 1, HalfHeight + 1);
+	FCollisionQueryParams Query(SCENE_QUERY_STAT(RutaExit), false, Driver);
+
+	for (const FVector& Offset : {FVector(25, -182, 0), FVector(25, 182, 0), FVector(-321, 0, 0)})
+	{
+		const FVector Point = Truck->GetActorLocation() + Frame.TransformVector(Offset);
+		FHitResult Hit;
+
+		if (!GetWorld()->LineTraceSingleByChannel(Hit, Point + FVector(0, 0, 175), Point - FVector(0, 0, 285),
+		                                          ECC_Visibility, Query) ||
+		    Hit.ImpactNormal.Z < MinGroundNormalZ || Hit.GetActor() == Truck)
+		{
+			continue;
+		}
+
+		const FVector Spot = Hit.ImpactPoint + FVector(0, 0, HalfHeight + 4);
+
+		if (!GetWorld()->OverlapBlockingTestByChannel(Spot, FQuat::Identity, ECC_Pawn, Clearance, Query))
+		{
+			Driver->SetActorLocationAndRotation(Spot, FRotator(0, Truck->GetActorRotation().Yaw - 115, 0), false,
+			                                    nullptr, ETeleportType::TeleportPhysics);
+			return true;
+		}
+
+	}
+
+	return false;
+}
+
+void ARutaController::UseTruck()
+{
+
+	if (!CanInteract())
+	{
+		return;
+	}
+
+	if (Driving())
+	{
+
+		if (!Truck->Stopped() || !PlaceDriver())
+		{
+			return;
+		}
+
+		Truck->Park(true);
+		Driver->SetSeated(false);
+		Possess(Driver);
+	}
+	else if (CanEnter())
+	{
+		Driver->SetSeated(true);
+		Possess(Truck);
+		Truck->Park(false);
+	}
+
+}
+
+void ARutaController::ReturnToRoad(int32 Index)
+{
+	const auto& Road = Route->Road;
+	const FVector Direction = Road[FMath::Min(Index + 1, Road.Num() - 1)] - Road[FMath::Max(0, Index - 1)];
+	Truck->Recover(FTransform(Direction.Rotation(), Road[Index] + FVector(0, 0, 32)));
+
+	if (!Driving())
+	{
+		PlaceDriver();
+		SetControlRotation(FRotator(DefaultPitchDegrees, Driver->GetActorRotation().Yaw, 0));
+	}
+
+}
+
+void ARutaController::Recover()
+{
+	const auto& Road = Route->Road;
+	const FVector Here = Truck->GetActorLocation();
+	int32 Nearest = 0;
+
+	for (int32 I = 1; I < Road.Num(); ++I)
+	{
+
+		if (FVector::DistSquared2D(Here, Road[I]) < FVector::DistSquared2D(Here, Road[Nearest]))
+		{
+			Nearest = I;
+		}
+
+	}
+
+	ReturnToRoad(Nearest);
+}
+
+void ARutaController::PlayerTick(float Dt)
+{
+	Super::PlayerTick(Dt);
+
+	if (!CanInteract())
+	{
+		return;
+	}
+
+#if WITH_DEV_AUTOMATION_TESTS
+
+	if (Check)
+	{
+		Check->Tick(*this, Dt);
+		return;
+	}
+
+#endif
+	const float X = PlayerInput->GetRawKeyValue(EKeys::MouseX);
+	const float Y = PlayerInput->GetRawKeyValue(EKeys::MouseY);
+	Pitch = FMath::Clamp(Pitch + Y * MousePitchScale, -56.f, 13.f);
+	const float Steer = float(IsInputKeyDown(EKeys::D)) - float(IsInputKeyDown(EKeys::A));
+	const bool bForward = IsInputKeyDown(EKeys::W);
+	const bool bBack = IsInputKeyDown(EKeys::S);
+
+	if (Driving())
+	{
+		Orbit =
+		    IsInputKeyDown(EKeys::RightMouseButton) ? Orbit + X * MouseYawScale : FMath::FInterpTo(Orbit, 0.f, Dt, 5.f);
+		SetControlRotation(Truck->ChaseAngle(Dt, Orbit, Pitch));
+		Truck->Drive(bForward, bBack, Steer, IsInputKeyDown(EKeys::SpaceBar));
+	}
+	else
+	{
+		const float Yaw = GetControlRotation().Yaw + X * MouseYawScale;
+		SetControlRotation(FRotator(Pitch, Yaw, 0));
+		const FRotationMatrix Frame(FRotator(0, Yaw, 0));
+		Driver->AddMovementInput(Frame.GetUnitAxis(EAxis::X), float(bForward) - float(bBack));
+		Driver->AddMovementInput(Frame.GetUnitAxis(EAxis::Y), Steer);
+	}
+
+}
+
+#if WITH_DEV_AUTOMATION_TESTS
+void ARutaController::EndPlay(const EEndPlayReason::Type Reason)
+{
+	Check.Reset();
+	Super::EndPlay(Reason);
+}
+#endif

@@ -3471,21 +3471,12 @@ def lower_key(name):
     return key
 
 
-geometry = getattr(unreal, "FletesTunnelGeometrySubsystem", None)
-
-
 def euclidean_location(actor):
-    # Route, cargo and animation coordinates are authored on the flat map.
-    return geometry.get_euclidean_actor_location(actor) if geometry else actor.get_actor_location()
-
-
-def project_location(context, position):
-    return geometry.to_spherical_location(context, position) if geometry else position
+    # Tunnel projection runs in the renderer. Gameplay stays in map coordinates.
+    return actor.get_actor_location()
 
 
 def place_actor(actor, position, sweep, teleport):
-    if geometry:
-        position = geometry.project_actor_location(actor, position)
     return actor.set_actor_location(position, sweep, teleport)
 
 
@@ -3504,7 +3495,7 @@ def stop_effect(effect):
     effect["actor"].set_actor_hidden_in_game(True)
 
 
-def beer_impact_position(context, hit, position):
+def beer_impact_position(hit, position):
     if hit is not None:
         try:
             # HitResult.to_tuple() usa el orden de Break Hit Result.
@@ -3512,7 +3503,7 @@ def beer_impact_position(context, hit, position):
             impact_point, impact_normal = result[5], result[7]
             if impact_normal.z <= .45:
                 return None
-            return geometry.from_spherical_location(context, impact_point) if geometry else impact_point
+            return impact_point
         except (AttributeError, IndexError, TypeError, RuntimeError, ValueError):
             # En versiones que no exponen esos datos, el piso base del mapa está en Z=0.
             if position.z <= 6:
@@ -4031,11 +4022,11 @@ class Playtest:
                 position = vector_add(previous, V(velocity.x*dt, velocity.y*dt,
                                                   velocity.z*dt-490*dt*dt))
                 hit = unreal.SystemLibrary.line_trace_single(
-                    walker, project_location(walker, previous), project_location(walker, position),
+                    walker, previous, position,
                     channel, False, [walker], debug)
                 if hit is not None or position.z <= 0:
                     if key == BEER_DROP:
-                        ground = beer_impact_position(walker, hit, position)
+                        ground = beer_impact_position(hit, position)
                         if ground is not None:
                             start_effect(s["effects"][BEER_SPLASH], vector_add(ground, V(0, 0, 1.3)),
                                          V(), 3.8, V(.09, .075, .012))
@@ -4137,11 +4128,10 @@ class Playtest:
         ignored = [walker, *(actor for actor, _ in item["parts"])]
         channel = unreal.TraceTypeQuery.TRACE_TYPE_QUERY1
         debug = unreal.DrawDebugTrace.NONE
-        world_center = project_location(walker, center)
-        if unreal.SystemLibrary.line_trace_single(walker, project_location(walker, start), world_center,
+        if unreal.SystemLibrary.line_trace_single(walker, start, center,
                                                   channel, False, ignored, debug):
             return
-        if unreal.SystemLibrary.box_trace_single(walker, world_center, project_location(walker, destination),
+        if unreal.SystemLibrary.box_trace_single(walker, center, destination,
                                                  half_size, R(), channel, False, ignored, debug):
             return
         for actor, offset in item["parts"]:
@@ -4914,9 +4904,7 @@ class Playtest:
         direction = vector_add(scaled(forward, math.cos(pitch)), V(0, 0, math.sin(pitch)))
         eye = vector_add(pivot, scaled(direction, -arm))
         eye.z = max(45.0, eye.z)
-        world_pivot = project_location(actor, pivot)
-        world_eye = project_location(actor, eye)
-        aim_pitch = math.degrees(math.atan2(world_pivot.z-world_eye.z, distance(world_pivot, world_eye)))
+        aim_pitch = math.degrees(math.atan2(pivot.z-eye.z, distance(pivot, eye)))
         place_actor(s["camera"], eye, False, True)
         s["camera"].set_actor_rotation(R(pitch=aim_pitch, yaw=view_yaw), True)
 

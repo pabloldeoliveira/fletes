@@ -1,23 +1,17 @@
-// Fill out your copyright notice in the Description page of Project Settings.
-
 using UnrealBuildTool;
 
+/** @brief Declara las dependencias del módulo de juego compartido por ambos prototipos. */
 public class Fletes : ModuleRules
 {
+	/**
+	 * @brief Configura las cabeceras y los módulos de física, geometría y audio.
+	 * @param Target Destino de compilación de Unreal Build Tool.
+	 */
 	public Fletes(ReadOnlyTargetRules Target) : base(Target)
 	{
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
-	
-		PublicDependencyModuleNames.AddRange(new string[] { "Core", "CoreUObject", "Engine", "InputCore" });
 
-		PrivateDependencyModuleNames.Add("ProceduralMeshComponent");
-
-		// Uncomment if you are using Slate UI
-		// PrivateDependencyModuleNames.AddRange(new string[] { "Slate", "SlateCore" });
-		
-		// Uncomment if you are using online features
-		// PrivateDependencyModuleNames.Add("OnlineSubsystem");
-
-		// To include OnlineSubsystemSteam, add it to the plugins section in your uproject file with the Enabled attribute set to true
+		PublicDependencyModuleNames.AddRange(new string[] { "Core", "CoreUObject", "Engine", "InputCore", "ChaosVehicles" });
+		PrivateDependencyModuleNames.AddRange(new string[] { "ProceduralMeshComponent", "PhysicsCore", "AudioMixer" });
 	}
 }

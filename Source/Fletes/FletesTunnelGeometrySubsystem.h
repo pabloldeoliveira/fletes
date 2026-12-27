@@ -1,13 +1,19 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Engine/EngineTypes.h"
 #include "Subsystems/WorldSubsystem.h"
 #include "FletesTunnelGeometrySubsystem.generated.h"
 
 class APawn;
-class UProceduralMeshComponent;
-class UStaticMeshComponent;
+class FFletesHyperbolicView;
+
+UENUM(BlueprintType)
+enum class EFletesTunnelProjection : uint8
+{
+	Euclidean,
+	Horosphere,
+	Poincare
+};
 
 UCLASS()
 class FLETES_API UFletesTunnelGeometrySubsystem : public UTickableWorldSubsystem
@@ -17,41 +23,24 @@ class FLETES_API UFletesTunnelGeometrySubsystem : public UTickableWorldSubsystem
 public:
 	virtual bool DoesSupportWorldType(EWorldType::Type WorldType) const override;
 	virtual void OnWorldBeginPlay(UWorld& InWorld) override;
+	virtual void OnWorldEndPlay(UWorld& InWorld) override;
 	virtual void Tick(float DeltaTime) override;
 	virtual TStatId GetStatId() const override;
 
 	UFUNCTION(BlueprintPure, Category="Fletes|Tunnel")
-	static FVector GetEuclideanActorLocation(const AActor* Actor);
+	bool IsHyperbolic() const { return Projection != EFletesTunnelProjection::Euclidean; }
 
 	UFUNCTION(BlueprintPure, Category="Fletes|Tunnel")
-	static FVector ProjectActorLocation(const AActor* Actor, FVector Location);
-
-	UFUNCTION(BlueprintPure, Category="Fletes|Tunnel")
-	static FVector FromSphericalLocation(const AActor* WorldContext, FVector Location);
-
-	UFUNCTION(BlueprintPure, Category="Fletes|Tunnel")
-	static FVector ToSphericalLocation(const AActor* WorldContext, FVector Location);
+	EFletesTunnelProjection GetProjection() const { return Projection; }
 
 private:
-	struct FSurface
-	{
-		TWeakObjectPtr<UStaticMeshComponent> Original;
-		TWeakObjectPtr<UProceduralMeshComponent> Curved;
-		ECollisionEnabled::Type Collision = ECollisionEnabled::NoCollision;
-		bool bVisible = true;
-	};
+	void SetProjection(EFletesTunnelProjection NewProjection);
 
-	double HeightOffset(const FVector& Location) const;
-	void PrepareSurfaces();
-	void SetSpherical(bool bEnabled);
-
-	TArray<FSurface> Surfaces;
-	UPROPERTY(Transient)
-	TObjectPtr<AActor> CurvedSurfaceHost;
+	EFletesTunnelProjection Projection = EFletesTunnelProjection::Euclidean;
+	TSharedPtr<FFletesHyperbolicView> HyperbolicView;
 	TWeakObjectPtr<APawn> TrackedPawn;
 	FVector Junction = FVector::ZeroVector;
 	FVector PreviousLocation = FVector::ZeroVector;
 	int32 EntryPortal = INDEX_NONE;
 	bool bHasTunnel = false;
-	bool bSpherical = false;
 };
