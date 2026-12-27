@@ -12,6 +12,6 @@ public class Fletes : ModuleRules
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
 
 		PublicDependencyModuleNames.AddRange(new string[] { "Core", "CoreUObject", "Engine", "InputCore", "ChaosVehicles" });
-		PrivateDependencyModuleNames.AddRange(new string[] { "ProceduralMeshComponent", "PhysicsCore", "AudioMixer" });
+		PrivateDependencyModuleNames.AddRange(new string[] { "ProceduralMeshComponent", "PhysicsCore", "AudioMixer", "SlateCore" });
 	}
 }

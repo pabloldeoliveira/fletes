@@ -7,7 +7,24 @@ from geometry import Model
 
 # La mitad superior del atlas contiene 16 muestras en dos filas.
 # La inferior reserva dos estampas de 128 × 128 para el pecho y la espalda.
-PIEL, NARIZ, PELO, BARBA, TELA, VIVO, DETALLE, CUELLO, JEAN, BOLSILLO, DOBLADILLO, BOTA, SUELA, TINTA, BLANCO, METAL = range(16)
+(
+    PIEL,
+    NARIZ,
+    PELO,
+    BARBA,
+    TELA,
+    VIVO,
+    DETALLE,
+    CUELLO,
+    JEAN,
+    BOLSILLO,
+    DOBLADILLO,
+    BOTA,
+    SUELA,
+    TINTA,
+    BLANCO,
+    METAL,
+) = range(16)
 FRENTE, DORSO = 16, 17
 LADO = 256
 PERSONAS = ("Turro", "Melenudo", "Rulo")
@@ -36,9 +53,14 @@ def estampado(persona, espalda, x, y):
 
         if espalda:
             # Dorsal 10 con borde de contraste.
+
             for borde, tono in ((0, VIVO), (4, CUELLO)):
-                uno = 32 - borde <= x < 48 + borde or (20 - borde <= x < 32 and y < 38 + borde)
-                cero = 59 - borde <= x < 108 + borde and not (74 + borde <= x < 93 - borde and 40 + borde <= y < 89 - borde)
+                uno = 32 - borde <= x < 48 + borde or (
+                    20 - borde <= x < 32 and y < 38 + borde
+                )
+                cero = 59 - borde <= x < 108 + borde and not (
+                    74 + borde <= x < 93 - borde and 40 + borde <= y < 89 - borde
+                )
 
                 if 24 - borde <= y < 105 + borde and (uno or cero):
                     return tono
@@ -66,6 +88,7 @@ def estampado(persona, espalda, x, y):
         return TINTA if r < 40 else TELA
 
     # Franja en V de la musculosa y tres estrellas.
+
     if 48 < y + 0.53 * dx < 64:
         return VIVO
 
@@ -91,7 +114,11 @@ def textura(persona, variante, destino):
         for y in range(LADO):
 
             for x in range(LADO):
-                zona = y // 64 * 8 + x // 32 if y < 128 else estampado(persona, x >= 128, x % 128, y - 128)
+                zona = (
+                    y // 64 * 8 + x // 32
+                    if y < 128
+                    else estampado(persona, x >= 128, x % 128, y - 128)
+                )
                 archivo.write(colores[zona])
 
 
@@ -120,7 +147,7 @@ class Uniforme(Model):
                 if zona in (FRENTE, DORSO):
                     lado = 1 if zona == FRENTE else -1
                     u = (0.25 if lado == 1 else 0.75) + lado * lateral * 0.96
-                    v = 0.5 + (1.413 - altura) * 1.10
+                    v = 0.5 + (1.435 - altura) * 1.035
                 else:
                     u = ((zona % 8) + 0.5) / 8 + (0.012 if i == 1 else 0)
                     v = ((zona // 8) + 0.5) / 4 + (0.018 if i == 2 else 0)
@@ -133,20 +160,30 @@ class Uniforme(Model):
 def cabeza(m, persona):
     """Arma el rostro, el pelo y los accesorios sobre el pivote de la cabeza."""
     m.joint("Cabeza", (0, 0, 147), "Pecho")
-    m.oval((2, 0, 0), [(144, 9, 10), (150, 14, 14), (159, 16, 16), (170, 15, 16), (177, 12, 13)], PIEL, 12)
+    m.oval(
+        (2, 0, 0),
+        [(144, 9, 10), (150, 14, 14), (159, 16, 16), (170, 15, 16), (177, 12, 13)],
+        PIEL,
+        12,
+    )
     m.oval((-6, 0, 0), [(150, 8, 13), (166, 13, 17), (176, 11, 15)], PELO, 12)
 
     for s in (-1, 1):
-        m.tube((1, 16*s, 158), 4, 5, PIEL, 8, 1)
-        m.box((16.3, 6*s, 160), (3, 6.7, 5.3), BLANCO, bevel=1)
-        m.box((17.9, 5.6*s, 160), (1.3, 3.6, 5.1), TINTA, bevel=0.4)
-        m.box((18.6, 5.6*s, 161.4), (0.4, 1.3, 1.1), BLANCO)
-        m.beam((17.5, 2.6*s, 164.3), (15.9, 10.5*s, 165.3), 2.4, 2.4, PELO)
+        m.tube((1, 16 * s, 158), 4, 5, PIEL, 8, 1)
+        m.box((16.3, 6 * s, 160), (3, 6.7, 5.3), BLANCO, bevel=1)
+        m.box((17.9, 5.6 * s, 160), (1.3, 3.6, 5.1), TINTA, bevel=0.4)
+        m.box((18.6, 5.6 * s, 161.4), (0.4, 1.3, 1.1), BLANCO)
+        m.beam((17.5, 2.6 * s, 164.3), (15.9, 10.5 * s, 165.3), 2.4, 2.4, PELO)
 
     m.box((18.3, 0, 155.5), (6.6, 5.6, 5.3), NARIZ, bevel=2)
 
     if persona == "Turro":
-        m.oval((-1, 0, 0), [(167, 19, 19), (178, 18, 18), (184, 11, 12), (185, 4, 5)], TELA, 12)
+        m.oval(
+            (-1, 0, 0),
+            [(167, 19, 19), (178, 18, 18), (184, 11, 12), (185, 4, 5)],
+            TELA,
+            12,
+        )
         m.tube((-1, 0, 185), 2.5, 2, VIVO, 8)
         m.box((15, 0, 168), (25, 35, 2.4), CUELLO, bevel=9)
         m.box((17.6, 0, 175), (1.4, 12, 8), VIVO)
@@ -156,26 +193,41 @@ def cabeza(m, persona):
         m.box((17.2, 0, 150.6), (0.8, 8, 1.2), BLANCO)
         m.tube((1, 18, 156), 1.6, 2, METAL, 7, 1)
     elif persona == "Melenudo":
-        m.oval((-2, 0, 0), [(166, 20, 20), (176, 18, 19), (183, 10, 13), (184, 5, 6)], PELO, 10)
+        m.oval(
+            (-2, 0, 0),
+            [(167, 21, 20), (176, 20, 19), (183, 10, 13), (184, 5, 6)],
+            PELO,
+            12,
+        )
 
         for i in range(-2, 3):
-            m.oval((-17 + abs(i)*2, i*7, 0), [(127+abs(i)*3, 2, 3), (139, 7, 6), (161, 7, 7), (175, 6, 6)], BARBA if i%2 else PELO, 7)
+            m.oval(
+                (-17 + abs(i) * 2, i * 7, 0),
+                [(127 + abs(i) * 3, 2, 3), (139, 7, 6), (161, 7, 7), (175, 6, 6)],
+                BARBA if i % 2 else PELO,
+                7,
+            )
 
         for s in (-1, 1):
-            m.oval((0, s*16, 0), [(138, 3, 3), (156, 7, 5), (171, 10, 5)], PELO, 7)
+            m.oval((0, s * 16, 0), [(138, 3, 3), (156, 7, 5), (171, 10, 5)], PELO, 7)
 
         m.oval((8, 0, 0), [(139, 6, 7), (147, 11, 13), (154, 10.5, 13)], BARBA)
         m.box((19, 0, 150), (1.6, 9, 2), TINTA)
     else:
 
         for i in range(12):
-            a = i*math.tau/12
-            m.oval((-2+13*math.cos(a), 14*math.sin(a), 173+i%3), [(-7, 4, 5), (0, 8, 8), (7, 6, 6), (9, 2, 2)], PELO if i%3 else BARBA, 7)
+            a = i * math.tau / 12
+            m.oval(
+                (-2 + 13 * math.cos(a), 14 * math.sin(a), 173 + i % 3),
+                [(-7, 4, 5), (0, 8, 8), (7, 6, 6), (9, 2, 2)],
+                PELO if i % 3 else BARBA,
+                7,
+            )
 
         m.oval((-2, 0, 0), [(172, 14, 14), (181, 14, 13), (186, 6, 6)], PELO, 9)
 
         for s in (-1, 1):
-            m.beam((18.2, 0, 152.5), (16.6, 9*s, 150.5), 4.1, 4, PELO)
+            m.beam((18.2, 0, 152.5), (16.6, 9 * s, 150.5), 4.1, 4, PELO)
 
 
 def fletero(persona):
@@ -190,11 +242,26 @@ def fletero(persona):
     m.joint("Pecho", (0, 0, 99), "Cadera")
     # Cada cara del tronco utiliza la misma proyección UV hasta los laterales.
     ancho = 25 if fuerte else 22
-    m.oval((0, 0, 0), [(96, 16, 21), (109, 17, 21), (131, 19 if fuerte else 17, ancho), (138, 14, ancho), (143, 10, 12)], TELA, 12)
+    m.oval(
+        (0, 0, 0),
+        [
+            (97, 14, 19),
+            (109, 17, 21),
+            (131, 19 if fuerte else 17, ancho),
+            (138, 14, ancho),
+            (143, 10, 12),
+        ],
+        TELA,
+        12,
+    )
 
     for i, (puntos, normal, *_) in enumerate(m.triangles):
 
-        if m.zonas[i] == TELA and abs(normal[0]) > 0.48 and min(p[1] for p in puntos) > 0.95:
+        if (
+            m.zonas[i] == TELA
+            and abs(normal[0]) > 0.48
+            and min(p[1] for p in puntos) > 0.95
+        ):
             m.zonas[i] = FRENTE if normal[0] > 0 else DORSO
 
     m.tube((0, 0, 145), 10, 13, PIEL)
@@ -213,15 +280,19 @@ def fletero(persona):
         m.box((5, y, 2), (35, 20, 4), SUELA, bevel=5)
         m.box((10, y, 14), (9, 15, 2), VIVO, bevel=0.8)
         y = s * (30 if fuerte else 27)
-        m.joint("Brazo_" + lado, (0, 27*s, 133), "Pecho")
+        m.joint("Brazo_" + lado, (0, 27 * s, 133), "Pecho")
         radio = 12 if fuerte else 10
-        m.oval((0, y, 0), [(107, 9, 8), (124, radio, radio), (135, radio, radio), (140, 6, 6)], PIEL if fuerte else TELA)
+        m.oval(
+            (0, y, 0),
+            [(107, 9, 8), (124, radio, radio), (135, radio, radio), (140, 6, 6)],
+            PIEL if fuerte else TELA,
+        )
 
         if not fuerte:
             m.tube((0, y, 110), 10, 5, VIVO)
 
         m.tube((0, y, 102), 8, 12, PIEL)
-        m.joint("Codo_" + lado, (0, 27*s, 99), "Brazo_" + lado)
+        m.joint("Codo_" + lado, (0, 27 * s, 99), "Brazo_" + lado)
         m.oval((0, y, 0), [(78, 6, 6), (92, 9, 8), (102, 8, 7)], PIEL)
         m.tube((0, y, 78), 8, 7, CUELLO if fuerte else METAL)
         m.box((1, y, 69), (16, 13, 16), PIEL, bevel=5)

@@ -4,6 +4,9 @@
 #include "Components/CapsuleComponent.h"
 #include "Components/PoseableMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
+#include "Engine/Texture2D.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "GameFramework/PlayerController.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/SpringArmComponent.h"
 #include "UObject/ConstructorHelpers.h"
@@ -47,6 +50,78 @@ ARutaMover::ARutaMover()
 	auto* Camera = CreateDefaultSubobject<UCameraComponent>(TEXT("Camara"));
 	Camera->SetupAttachment(Arm, USpringArmComponent::SocketName);
 	Camera->FieldOfView = 76;
+}
+
+bool ARutaMover::Dress(USkeletalMesh* NewBody, UTexture2D* Atlas)
+{
+
+	if (!NewBody || !Atlas || !Body->GetSkinnedAsset() ||
+	    NewBody->GetSkeleton() != Body->GetSkinnedAsset()->GetSkeleton())
+	{
+		return false;
+	}
+
+	if (Body->GetSkinnedAsset() != NewBody)
+	{
+		Body->SetSkinnedAssetAndUpdate(NewBody);
+		bStanding = false;
+	}
+
+	if (!Wardrobe)
+	{
+		Wardrobe = Body->CreateDynamicMaterialInstance(0);
+	}
+
+	if (!Wardrobe)
+	{
+		return false;
+	}
+
+	Body->SetMaterial(0, Wardrobe);
+	Wardrobe->SetTextureParameterValue(TEXT("Vestuario"), Atlas);
+	return true;
+}
+
+bool ARutaMover::Wearing(const USkeletalMesh* ExpectedBody, const UTexture2D* Atlas) const
+{
+	UTexture* Actual = nullptr;
+	return Wardrobe && Atlas && Body->GetSkinnedAsset() == ExpectedBody && Body->GetMaterial(0) == Wardrobe &&
+	       Wardrobe->GetTextureParameterValue(FMaterialParameterInfo(TEXT("Vestuario")), Actual) && Actual == Atlas;
+}
+
+void ARutaMover::Preview(bool bEnabled)
+{
+	bPreview = bEnabled;
+	Body->SetRelativeRotation(FRotator(0, bEnabled ? 195 - GetActorRotation().Yaw : 0, 0));
+}
+
+void ARutaMover::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
+{
+
+	if (!bPreview)
+	{
+		Super::CalcCamera(DeltaTime, OutResult);
+		return;
+	}
+
+	int32 Width = 0, Height = 0;
+
+	if (const auto* PC = Cast<APlayerController>(GetController()))
+	{
+		PC->GetViewportSize(Width, Height);
+	}
+
+	// Reservar el lado izquierdo para el menú y dejar margen arriba y abajo del modelo.
+	const float Aspect = Height > 0 ? float(Width) / Height : 16.f / 9.f;
+	constexpr float DistanceCm = 320;
+	const float ViewWidth = 263 * Aspect;
+	const FRotator Facing(0, -6, 0);
+	OutResult.Location = GetActorLocation() + Facing.RotateVector(FVector(-DistanceCm, -0.14f * ViewWidth, 29));
+	OutResult.Rotation = FRotator(-5, Facing.Yaw, 0);
+	OutResult.AspectRatio = Aspect;
+	OutResult.AspectRatioAxisConstraint = AspectRatio_MaintainXFOV;
+	OutResult.FOV = FMath::RadiansToDegrees(2.f * FMath::Atan(ViewWidth / (2 * DistanceCm)));
+	OutResult.bConstrainAspectRatio = false;
 }
 
 void ARutaMover::SetSeated(bool bSeated)

@@ -96,6 +96,9 @@ void FRutaDriveCheck::Tick(ARutaController& PC, float Dt)
 
 	switch (Stage)
 	{
+	case EStage::Selection:
+		CheckCrew(PC);
+		break;
 	case EStage::Start:
 		Photo(TEXT("RutaInicio"));
 		Stage = EStage::Loading;
@@ -126,6 +129,89 @@ void FRutaDriveCheck::Tick(ARutaController& PC, float Dt)
 		break;
 	}
 
+}
+
+void FRutaDriveCheck::CheckCrew(ARutaController& PC)
+{
+	const auto& Crew = PC.Route->Crew;
+
+	if (!PC.Selecting() || Crew.Num() != 3)
+	{
+		Finish(false, TEXT("Falta el selector de la cuadrilla"));
+		return;
+	}
+
+	if (Profile == Crew.Num())
+	{
+		int32 Number = 1;
+		FParse::Value(FCommandLine::Get(), TEXT("RutaPersona="), Number);
+		Profile = Number - 1;
+
+		if (!Crew.IsValidIndex(Profile))
+		{
+			Finish(false, TEXT("RutaPersona fuera de rango"));
+			return;
+		}
+
+		PC.SelectPerson(Profile);
+
+		if (FParse::Param(FCommandLine::Get(), TEXT("RutaAlternativa")))
+		{
+			PC.ChangeOutfit();
+		}
+
+		Style = PC.OutfitIndex();
+		PC.RepeatTrip();
+
+		if (PC.Selecting() || PC.PersonIndex() != Profile)
+		{
+			Finish(false, TEXT("No se pudo confirmar el fletero"));
+			return;
+		}
+
+		UE_LOG(LogTemp, Display, TEXT("RUTA_CREW PASS %s / %s"), *Crew[Profile].Name,
+		       *Crew[Profile].Outfits[Style].Name);
+		Stage = EStage::Start;
+		Next = Elapsed + 0.7;
+		return;
+	}
+
+	const auto& Person = Crew[Profile];
+
+	if (bWaitingForPreview)
+	{
+		Photo(*FString::Printf(TEXT("RutaPersona%d_%d"), Profile + 1, Style));
+		bWaitingForPreview = false;
+		++Style;
+
+		if (Style == Person.Outfits.Num())
+		{
+			Style = 0;
+			++Profile;
+		}
+
+		return;
+	}
+
+	if (Style == 0)
+	{
+		PC.SelectPerson(Profile);
+	}
+	else
+	{
+		PC.ChangeOutfit();
+	}
+
+	if (!Person.Outfits.IsValidIndex(Style) || PC.PersonIndex() != Profile || PC.OutfitIndex() != Style ||
+	    !PC.Driver->Wearing(Person.Mesh, Person.Outfits[Style].Atlas))
+	{
+		Finish(false, TEXT("Modelo o textura incorrectos en la cuadrilla"));
+		return;
+	}
+
+	// El suavizado temporal necesita varios cuadros tras sustituir el cuerpo.
+	bWaitingForPreview = true;
+	Next = Elapsed + 0.45;
 }
 
 void FRutaDriveCheck::HandleFreight(ARutaController& PC)
@@ -269,6 +355,13 @@ void FRutaDriveCheck::ReportDrive(const FVector& Position)
 
 void FRutaDriveCheck::Verify(const ARutaController& PC)
 {
+	const auto& Person = PC.Route->Crew[Profile];
+
+	if (!PC.Driver->Wearing(Person.Mesh, Person.Outfits[Style].Atlas))
+	{
+		Finish(false, TEXT("Cambió la apariencia al subir o bajar de la chata"));
+		return;
+	}
 
 	for (int32 I = 0; I < PC.Boxes.Num(); ++I)
 	{

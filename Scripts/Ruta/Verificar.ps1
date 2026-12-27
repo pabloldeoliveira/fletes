@@ -6,7 +6,11 @@
 .PARAMETER Height
     Alto de renderizado en píxeles.
 .PARAMETER Screenshots
-    Guarda capturas de inicio, viaje y entrega. Omitir al comparar rendimiento.
+    Guarda capturas del selector, inicio, viaje y entrega. Omitir al comparar rendimiento.
+.PARAMETER Person
+    Fletero para el recorrido después de comprobar todas las texturas del selector.
+.PARAMETER Alternative
+    Usa el segundo vestuario para el viaje.
 .PARAMETER Build
     Carpeta de la compilación Development, relativa a la raíz del proyecto.
 .PARAMETER Local
@@ -17,6 +21,8 @@ param(
     [ValidateRange(800, 3840)][int]$Width = 1600,
     [ValidateRange(600, 2160)][int]$Height = 900,
     [switch]$Screenshots,
+    [ValidateSet('Turro', 'Melenudo', 'Rulo')][string]$Person = 'Turro',
+    [switch]$Alternative,
     [Parameter(ParameterSetName = 'Paquete')][string]$Build = 'Src/Prototipo2/Windows',
     [Parameter(ParameterSetName = 'Proyecto', Mandatory)][switch]$Local
 )
@@ -47,11 +53,16 @@ $RunFolder = 'Saved/PruebasRuta/' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff')
 $Run = Join-Path $Root $RunFolder
 New-Item -ItemType Directory -Path $Run | Out-Null
 $Log = Join-Path $Run 'Viaje.log'
+$Number = @{ Turro = 1; Melenudo = 2; Rulo = 3 }[$Person]
 $Options = @(
     '-unattended', '-RenderOffscreen', '-NoSplash', '-NoVSync', '-ForceRes',
     "-ResX=$Width", "-ResY=$Height", '-windowed', '-NoScreenMessages', '-RutaCheck',
-    ('-UserDir="' + $Run + '"'), ('-abslog="' + $Log + '"')
+    "-RutaPersona=$Number", ('-UserDir="' + $Run + '"'), ('-abslog="' + $Log + '"')
 )
+
+if ($Alternative) {
+    $Options += '-RutaAlternativa'
+}
 
 if ($Screenshots) {
     $Options += '-RutaPhotos'
@@ -79,10 +90,11 @@ if ($Local -and -not (Test-Path -LiteralPath $Log)) {
 $Lines = Get-Content -LiteralPath $Log -Encoding UTF8
 $Lines | Select-String 'RUTA_|systemresolution.res[xy]=|LogRHI: .*Name:'
 $Failures = $Lines | Select-String 'RUTA_CHECK FAIL|Fatal error:|Ensure condition failed|: Error:|Default Material will be used'
-$Passed = $Lines -match 'RUTA_CHECK PASS'
+$Selected = $Lines -match "RUTA_CREW PASS El $Person /"
+$Passed = $Lines -match 'RUTA_CHECK PASS Entregados 3/3'
 $Drive = $Lines -match 'RUTA_DRIVE '
 
-if ($Game.ExitCode -ne 0 -or $Failures -or -not $Passed -or -not $Drive) {
+if ($Game.ExitCode -ne 0 -or $Failures -or -not $Selected -or -not $Passed -or -not $Drive) {
     $Failures | Select-Object -First 5
     throw "Falló la prueba. Revisá $Log"
 }

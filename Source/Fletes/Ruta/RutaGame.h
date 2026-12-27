@@ -70,6 +70,27 @@ public:
 	/** @brief Indica si el jugador está al volante. */
 	bool Driving() const;
 
+	/** @brief Indica si la cuadrilla está en pantalla y la partida espera confirmación. */
+	bool Selecting() const { return bSelecting; }
+
+	/** @brief Índice del fletero visible en el selector. */
+	int32 PersonIndex() const { return Person; }
+
+	/** @brief Índice de la textura actual del fletero. */
+	int32 OutfitIndex() const { return Outfit; }
+
+	/**
+	 * @brief Presenta un fletero y su primera vestimenta.
+	 * @param Index Puesto en la cuadrilla del encargo.
+	 */
+	void SelectPerson(int32 Index);
+
+	/** @brief Alterna entre las texturas disponibles sin cambiar el cuerpo. */
+	void ChangeOutfit();
+
+	/** @brief Cierra el selector y entrega el control al jugador. */
+	void ConfirmPerson();
+
 	/** @brief Construye la indicación de la etapa actual para la interfaz. */
 	FRutaPrompt Prompt() const;
 
@@ -83,6 +104,23 @@ public:
 	const ARutaJob* Job() const { return Route; }
 
 private:
+	/** @brief Retrocede un puesto, con vuelta al final de la lista. */
+	void PreviousPerson();
+
+	/** @brief Avanza un puesto, con vuelta al comienzo de la lista. */
+	void NextPerson();
+
+	/**
+	 * @brief Verifica los índices y aplica el modelo y la textura elegidos.
+	 * @param Index Puesto dentro del encargo.
+	 * @param Style Variante del vestuario de ese puesto.
+	 */
+	void ShowPerson(int32 Index, int32 Style);
+
+	bool bSelecting = true;
+	int32 Person = 0;
+	int32 Outfit = 0;
+
 	/** @brief Comprueba si la entrada manual está habilitada en esta partida. */
 	bool CanInteract() const;
 

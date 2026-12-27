@@ -17,6 +17,12 @@ void ARutaHUD::DrawHUD()
 		return;
 	}
 
+	if (PC->Selecting())
+	{
+		DrawCrew(*PC);
+		return;
+	}
+
 	const FRutaManifest& Job = PC->Manifest();
 	const FRutaPrompt Prompt = PC->Prompt();
 	const bool bDone = Job.Step() == ERutaStep::Complete;

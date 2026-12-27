@@ -55,6 +55,12 @@ void ARutaController::OnPossess(APawn* InPawn)
 	if (ARutaMover* Walker = Cast<ARutaMover>(InPawn))
 	{
 		Driver = Walker;
+
+		if (bSelecting && Ready())
+		{
+			SelectPerson(Person);
+		}
+
 	}
 
 	Pitch = DefaultPitchDegrees;
@@ -65,6 +71,11 @@ void ARutaController::OnPossess(APawn* InPawn)
 void ARutaController::SetupInputComponent()
 {
 	Super::SetupInputComponent();
+	InputComponent->BindKey(EKeys::Left, IE_Pressed, this, &ARutaController::PreviousPerson);
+	InputComponent->BindKey(EKeys::Up, IE_Pressed, this, &ARutaController::PreviousPerson);
+	InputComponent->BindKey(EKeys::Right, IE_Pressed, this, &ARutaController::NextPerson);
+	InputComponent->BindKey(EKeys::Down, IE_Pressed, this, &ARutaController::NextPerson);
+	InputComponent->BindKey(EKeys::C, IE_Pressed, this, &ARutaController::ChangeOutfit);
 	InputComponent->BindKey(EKeys::G, IE_Pressed, this, &ARutaController::Cargo);
 	InputComponent->BindKey(EKeys::E, IE_Pressed, this, &ARutaController::UseTruck);
 	InputComponent->BindKey(EKeys::Enter, IE_Pressed, this, &ARutaController::RepeatTrip);
@@ -76,13 +87,19 @@ void ARutaController::SetupInputComponent()
 
 void ARutaController::TogglePause()
 {
+
+	if (bSelecting)
+	{
+		return;
+	}
+
 	SetPause(!UGameplayStatics::IsGamePaused(this));
 }
 
 void ARutaController::QuitFromPause()
 {
 
-	if (UGameplayStatics::IsGamePaused(this))
+	if (bSelecting || UGameplayStatics::IsGamePaused(this))
 	{
 		UKismetSystemLibrary::QuitGame(this, this, EQuitPreference::Quit, false);
 	}
@@ -105,6 +122,12 @@ void ARutaController::HandleReset()
 
 void ARutaController::RepeatTrip()
 {
+
+	if (bSelecting)
+	{
+		ConfirmPerson();
+		return;
+	}
 
 	if (CanInteract() && Freight.Step() == ERutaStep::Complete)
 	{
@@ -157,7 +180,10 @@ void ARutaController::BeginPlay()
 		Boxes.Add(Box);
 	}
 
-	SetInputMode(FInputModeGameOnly());
+	bShowMouseCursor = true;
+	bEnableClickEvents = true;
+	SetInputMode(FInputModeGameAndUI().SetHideCursorDuringCapture(false));
+	SelectPerson(0);
 #if WITH_DEV_AUTOMATION_TESTS
 
 	if (FParse::Param(FCommandLine::Get(), TEXT("RutaCheck")))
@@ -175,7 +201,82 @@ bool ARutaController::Ready() const
 
 bool ARutaController::CanInteract() const
 {
-	return Ready() && !UGameplayStatics::IsGamePaused(this);
+	return !bSelecting && Ready() && !UGameplayStatics::IsGamePaused(this);
+}
+
+void ARutaController::ShowPerson(int32 Index, int32 Style)
+{
+
+	if (!bSelecting || !Ready() || !Route->Crew.IsValidIndex(Index))
+	{
+		return;
+	}
+
+	const auto& Profile = Route->Crew[Index];
+
+	if (Profile.Outfits.IsValidIndex(Style) && Driver->Dress(Profile.Mesh, Profile.Outfits[Style].Atlas))
+	{
+		Person = Index;
+		Outfit = Style;
+		Driver->Preview(true);
+	}
+
+}
+
+void ARutaController::SelectPerson(int32 Index)
+{
+	ShowPerson(Index, 0);
+}
+
+void ARutaController::NextPerson()
+{
+
+	if (bSelecting && Route && !Route->Crew.IsEmpty())
+	{
+		SelectPerson((Person + 1) % Route->Crew.Num());
+	}
+
+}
+
+void ARutaController::PreviousPerson()
+{
+
+	if (bSelecting && Route && !Route->Crew.IsEmpty())
+	{
+		SelectPerson((Person + Route->Crew.Num() - 1) % Route->Crew.Num());
+	}
+
+}
+
+void ARutaController::ChangeOutfit()
+{
+
+	if (bSelecting && Route && Route->Crew.IsValidIndex(Person))
+	{
+		const int32 Count = Route->Crew[Person].Outfits.Num();
+
+		if (Count > 0)
+		{
+			ShowPerson(Person, (Outfit + 1) % Count);
+		}
+
+	}
+
+}
+
+void ARutaController::ConfirmPerson()
+{
+
+	if (!bSelecting || !Ready())
+	{
+		return;
+	}
+
+	bSelecting = false;
+	Driver->Preview(false);
+	bShowMouseCursor = false;
+	bEnableClickEvents = false;
+	SetInputMode(FInputModeGameOnly());
 }
 
 bool ARutaController::Driving() const
@@ -426,7 +527,7 @@ void ARutaController::PlayerTick(float Dt)
 {
 	Super::PlayerTick(Dt);
 
-	if (!CanInteract())
+	if (!Ready() || UGameplayStatics::IsGamePaused(this))
 	{
 		return;
 	}
@@ -440,6 +541,12 @@ void ARutaController::PlayerTick(float Dt)
 	}
 
 #endif
+
+	if (bSelecting)
+	{
+		return;
+	}
+
 	const float X = PlayerInput->GetRawKeyValue(EKeys::MouseX);
 	const float Y = PlayerInput->GetRawKeyValue(EKeys::MouseY);
 	Pitch = FMath::Clamp(Pitch + Y * MousePitchScale, -56.f, 13.f);

@@ -20,6 +20,7 @@ private:
 	/** @brief Secuencia de la prueba, independiente del estado de cada cajón. */
 	enum class EStage : uint8
 	{
+		Selection,
 		Start,
 		Loading,
 		Driving,
@@ -28,6 +29,12 @@ private:
 		Verify,
 		Finished
 	};
+
+	/**
+	 * @brief Comprueba los modelos y texturas antes de confirmar el personaje del viaje.
+	 * @param PC Controlador local con el selector abierto.
+	 */
+	void CheckCrew(ARutaController& PC);
 
 	/**
 	 * @brief Camina hasta el cajón o la caja y ejecuta la interacción correspondiente.
@@ -67,7 +74,10 @@ private:
 	 */
 	void Finish(bool bPassed, const FString& Details);
 
-	EStage Stage = EStage::Start;
+	EStage Stage = EStage::Selection;
+	int32 Profile = 0;
+	int32 Style = 0;
+	bool bWaitingForPreview = false;
 	double Elapsed = 0;       ///< Tiempo simulado en segundos.
 	double Next = 1.8;        ///< Espera inicial para estabilizar la suspensión.
 	double DriveStart = 0;    ///< Reloj real al tomar el control de la chata.
