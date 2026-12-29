@@ -20,6 +20,12 @@ void ARutaHUD::NotifyHitBoxClick(FName BoxName)
 	Super::NotifyHitBoxClick(BoxName);
 	auto* PC = Cast<ARutaController>(PlayerOwner);
 
+	if (PC && PC->Painting())
+	{
+		PaintClick(*PC, BoxName);
+		return;
+	}
+
 	if (!PC || !PC->Selecting())
 	{
 		return;

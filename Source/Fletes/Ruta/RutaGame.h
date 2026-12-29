@@ -85,7 +85,7 @@ public:
 	 */
 	void SelectPerson(int32 Index);
 
-	/** @brief Alterna entre las texturas disponibles sin cambiar el cuerpo. */
+	/** @brief Con C, alterna la ropa en el selector o abre y cancela la pintura en el taller. */
 	void ChangeOutfit();
 
 	/** @brief Cierra el selector y entrega el control al jugador. */
@@ -103,11 +103,33 @@ public:
 	/** @brief Devuelve los puntos y el destino definidos en el nivel. */
 	const ARutaJob* Job() const { return Route; }
 
+	/** @brief Acceso al taller del nivel para las indicaciones del HUD. */
+	const class ARutaWorkshop* Workshop() const { return Shop; }
+
+	/** @brief Indica si E corresponde al mecánico en vez de a la camioneta. */
+	bool NearPeter() const;
+
+	/** @brief Indica si se abrió la vista previa de la pintura. */
+	bool Painting() const { return OriginalPaint != INDEX_NONE; }
+
+	/** @brief Indica si se acaba de confirmar el color durante este viaje. */
+	bool Painted() const;
+
+	/** @brief Muestra un color sin confirmarlo.
+	 * @param Index Posición de la muestra en la paleta de la camioneta.
+	 */
+	void PreviewPaint(int32 Index);
+
+	/** @brief Restituye la cámara a pie y termina la prueba del color.
+	 * @param bApply Verdadero para conservar el color o falso para recuperar el anterior.
+	 */
+	void ClosePaint(bool bApply);
+
 private:
-	/** @brief Retrocede un puesto, con vuelta al final de la lista. */
+	/** @brief Retrocede un puesto de la cuadrilla o de la paleta de pintura. */
 	void PreviousPerson();
 
-	/** @brief Avanza un puesto, con vuelta al comienzo de la lista. */
+	/** @brief Avanza un puesto de la cuadrilla o de la paleta de pintura. */
 	void NextPerson();
 
 	/**
@@ -120,6 +142,11 @@ private:
 	bool bSelecting = true;
 	int32 Person = 0;
 	int32 Outfit = 0;
+	int32 OriginalPaint = INDEX_NONE;
+	double PaintedUntil = 0;
+
+	UPROPERTY()
+	TObjectPtr<class ARutaWorkshop> Shop;
 
 	/** @brief Comprueba si la entrada manual está habilitada en esta partida. */
 	bool CanInteract() const;
@@ -130,7 +157,7 @@ private:
 	/** @brief Mueve el cajón correspondiente si la acción es válida. */
 	void Cargo();
 
-	/** @brief Sube a la camioneta o busca un lugar despejado para bajar. */
+	/** @brief Prioriza bajar al conducir y hablar con Peter al estar cerca de él a pie. */
 	void UseTruck();
 
 	/** @brief Recupera la camioneta en el punto de ruta más cercano. */
@@ -171,7 +198,7 @@ private:
 	/** @brief Reinicia desde el menú o recupera el vehículo durante el viaje. */
 	void HandleReset();
 
-	/** @brief Permite repetir el viaje una vez entregado el último cajón. */
+	/** @brief Con Enter, confirma los menús o repite el viaje tras la última entrega. */
 	void RepeatTrip();
 
 	UPROPERTY()

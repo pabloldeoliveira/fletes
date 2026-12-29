@@ -21,7 +21,9 @@ private:
 	enum class EStage : uint8
 	{
 		Selection,
+		Workshop,
 		Start,
+		Crossing,
 		Loading,
 		Driving,
 		Parking,
@@ -37,10 +39,27 @@ private:
 	void CheckCrew(ARutaController& PC);
 
 	/**
+	 * @brief Comprueba el taller y devuelve al fletero al recorrido habitual con la pintura elegida.
+	 * @param PC Controlador de prueba en el playón.
+	 */
+	void CheckWorkshop(ARutaController& PC);
+
+	/**
 	 * @brief Camina hasta el cajón o la caja y ejecuta la interacción correspondiente.
 	 * @param PC Controlador que usa las mismas reglas que el jugador.
 	 */
 	void HandleFreight(ARutaController& PC);
+
+	/** @brief Verifica el túnel y barre ambos carriles con el volumen de la camioneta.
+	 * @param PC Controlador de la prueba de recorrido.
+	 * @return Verdadero si la ruta y el circuito lateral están despejados.
+	 */
+	bool CheckLanes(ARutaController& PC);
+
+	/** @brief Comprueba que un auto ceda el paso y reanude la marcha en el ramal.
+	 * @param PC Controlador que sitúa al peatón en el cruce de prueba.
+	 */
+	void CheckCrossing(ARutaController& PC);
 
 	/**
 	 * @brief Sigue la ruta y detiene la camioneta al llegar al playón.
@@ -75,6 +94,26 @@ private:
 	void Finish(bool bPassed, const FString& Details);
 
 	EStage Stage = EStage::Selection;
+	/** @brief Pasos de la visita opcional a Peter antes de iniciar el encargo. */
+	enum class EVisit : uint8
+	{
+		Approach,
+		Speak,
+		Park,
+		Exit,
+		Counter,
+		Colors,
+		Accept,
+		Return,
+		Done
+	};
+	EVisit Visit = EVisit::Approach;
+	FTransform StartDriver;
+	FTransform StartTruck;
+	bool bVisitPhoto = false;
+	double VisitStart = 0;
+	double LastVisitFrame = 0;
+	TArray<double> VisitFrameTimes;
 	int32 Profile = 0;
 	int32 Style = 0;
 	bool bWaitingForPreview = false;
@@ -84,6 +123,13 @@ private:
 	double PreviousFrame = 0; ///< Reloj real del cuadro de conducción anterior.
 	int32 RoadIndex = 0;
 	bool bPhoto = false;
+	TWeakObjectPtr<class ARutaTraffic> Traffic;
+	bool bCrossing = false;
+	double CrossingStart = 0;
+	TWeakObjectPtr<class UStaticMeshComponent> WaitingCar;
+	FVector StoppedAt = FVector::ZeroVector;
+	int32 NextPortal = 0;
+	TArray<double> TunnelFramesMs;
 	TArray<double> FrameTimesMs;
 };
 #endif

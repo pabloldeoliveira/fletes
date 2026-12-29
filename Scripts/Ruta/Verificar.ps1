@@ -11,6 +11,10 @@
     Fletero para el recorrido después de comprobar todas las texturas del selector.
 .PARAMETER Alternative
     Usa el segundo vestuario para el viaje.
+.PARAMETER Workshop
+    Visita a Peter antes del flete y prueba diálogo, estacionamiento, vista previa, cancelación y pintura.
+.PARAMETER Traffic
+    Coloca al fletero en el ramal y comprueba el frenado y la reanudación antes de cargar.
 .PARAMETER Build
     Carpeta de la compilación Development, relativa a la raíz del proyecto.
 .PARAMETER Local
@@ -23,6 +27,8 @@ param(
     [switch]$Screenshots,
     [ValidateSet('Turro', 'Melenudo', 'Rulo')][string]$Person = 'Turro',
     [switch]$Alternative,
+    [switch]$Workshop,
+    [switch]$Traffic,
     [Parameter(ParameterSetName = 'Paquete')][string]$Build = 'Src/Prototipo2/Windows',
     [Parameter(ParameterSetName = 'Proyecto', Mandatory)][switch]$Local
 )
@@ -64,6 +70,14 @@ if ($Alternative) {
     $Options += '-RutaAlternativa'
 }
 
+if ($Workshop) {
+    $Options += '-RutaTaller'
+}
+
+if ($Traffic) {
+    $Options += '-RutaTrafico'
+}
+
 if ($Screenshots) {
     $Options += '-RutaPhotos'
 }
@@ -93,14 +107,23 @@ $Failures = $Lines | Select-String 'RUTA_CHECK FAIL|Fatal error:|Ensure conditio
 $Selected = $Lines -match "RUTA_CREW PASS El $Person /"
 $Passed = $Lines -match 'RUTA_CHECK PASS Entregados 3/3'
 $Drive = $Lines -match 'RUTA_DRIVE '
+$Tunnel = $Lines -match 'RUTA_TUNEL PASS'
 
-if ($Game.ExitCode -ne 0 -or $Failures -or -not $Selected -or -not $Passed -or -not $Drive) {
+if ($Workshop -and -not ($Lines -match 'RUTA_TALLER PASS')) {
+    throw "El taller no completó su prueba. Revisá $Log"
+}
+
+if ($Traffic -and -not ($Lines -match 'RUTA_TRAFICO PASS')) {
+    throw "Falló la prueba de frenado en el ramal. Revisá $Log"
+}
+
+if ($Game.ExitCode -ne 0 -or $Failures -or -not $Selected -or -not $Passed -or -not $Drive -or -not $Tunnel) {
     $Failures | Select-Object -First 5
     throw "Falló la prueba. Revisá $Log"
 }
 
-if ($Drive -match 'slow_frames=[1-9]') {
-    Write-Warning "Hubo cuadros de más de 33,3 ms. Revisá RUTA_DRIVE en $Log"
+if ($Lines -match 'RUTA_(DRIVE|TALLER|TUNEL) .*slow_frames=[1-9]') {
+    Write-Warning "Hubo cuadros de más de 33,3 ms. Revisá el taller, el túnel o la conducción en $Log"
 }
 
 Write-Output "Prueba completa. Registro y capturas en $Run"

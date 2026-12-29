@@ -8,6 +8,7 @@
 #include "Engine/SkeletalMesh.h"
 #include "Engine/StaticMesh.h"
 #include "GameFramework/SpringArmComponent.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "UObject/ConstructorHelpers.h"
 
 URutaFrontWheel::URutaFrontWheel()
@@ -43,6 +44,8 @@ ARutaPickup::ARutaPickup()
 	static ConstructorHelpers::FObjectFinder<USkeletalMesh> Body(TEXT("/Game/Ruta/Modelos/Chata/SkeletalMeshes/Chata"));
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> Rim(TEXT("/Game/Ruta/Modelos/Rueda/StaticMeshes/Rueda"));
 	GetMesh()->SetSkeletalMesh(Body.Object);
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> Paint(TEXT("/Game/Ruta/Taller/M_Esmalte"));
+	Enamel = Paint.Object;
 	GetMesh()->SetSimulatePhysics(true);
 	GetMesh()->SetGenerateOverlapEvents(false);
 	Sound = CreateDefaultSubobject<URutaAudio>(TEXT("Sonido"));
@@ -95,6 +98,53 @@ ARutaPickup::ARutaPickup()
 	auto* Camera = CreateDefaultSubobject<UCameraComponent>(TEXT("Camara"));
 	Camera->SetupAttachment(Arm, USpringArmComponent::SocketName);
 	Camera->FieldOfView = 79;
+}
+
+TConstArrayView<FRutaPaint> ARutaPickup::Palette()
+{
+	static const FRutaPaint Colors[] = {{TEXT("Rojo"), FColor(216, 63, 37)},
+	                                    {TEXT("Azul"), FColor(35, 106, 190)},
+	                                    {TEXT("Verde"), FColor(36, 132, 88)},
+	                                    {TEXT("Crema"), FColor(233, 211, 165)},
+	                                    {TEXT("Negro"), FColor(28, 32, 43)}};
+	return MakeArrayView(Colors);
+}
+
+bool ARutaPickup::Repaint(int32 Index)
+{
+
+	if (!Enamel || !Palette().IsValidIndex(Index))
+	{
+		return false;
+	}
+
+	if (Index != 0)
+	{
+
+		if (!Coat)
+		{
+			Coat = UMaterialInstanceDynamic::Create(Enamel, this);
+		}
+
+		if (!Coat)
+		{
+			return false;
+		}
+
+		Coat->SetVectorParameterValue(TEXT("Esmalte"), FLinearColor::FromSRGBColor(Palette()[Index].Color));
+	}
+
+	// Quitar la instancia recupera los colores por vértice originales, incluidos los reflejos del capó.
+	UMaterialInterface* Material = Index == 0 ? nullptr : Coat.Get();
+	GetMesh()->SetMaterial(0, Material);
+
+	for (auto& Tire : Tires)
+	{
+		Tire->SetMaterial(0, Material);
+	}
+
+	Finish = Index;
+	return true;
 }
 
 void ARutaPickup::Tick(float DeltaSeconds)

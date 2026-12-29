@@ -5,6 +5,13 @@
 #include "ChaosVehicleWheel.h"
 #include "RutaPickup.generated.h"
 
+/** @brief Muestra de color para el taller y el material de la carrocería. */
+struct FRutaPaint
+{
+	const TCHAR* Name;
+	FColor Color;
+};
+
 /** @brief Rueda delantera con dirección, suspensión y freno ABS. */
 UCLASS()
 class URutaFrontWheel : public UChaosVehicleWheel
@@ -36,6 +43,18 @@ class ARutaPickup : public AWheeledVehiclePawn
 public:
 	/** @brief Configura la carrocería, la transmisión y los componentes de sonido y cámara. */
 	ARutaPickup();
+
+	/** @brief Pinturas disponibles, en el mismo orden que las latas del mostrador. */
+	static TConstArrayView<FRutaPaint> Palette();
+
+	/** @brief Cambia la chapa y los centros de rueda sin alterar la física.
+	 * @param Index Posición en la paleta, con el rojo original en cero.
+	 * @return Verdadero si se aplicó el acabado.
+	 */
+	bool Repaint(int32 Index);
+
+	/** @brief Índice del acabado visible, incluida la vista previa. */
+	int32 FinishIndex() const { return Finish; }
 
 	/**
 	 * @brief Sincroniza cada rueda visible con su suspensión y giro después de la simulación.
@@ -92,6 +111,14 @@ public:
 	static constexpr double CmPerSecondToKmh = 0.036;
 
 private:
+	UPROPERTY()
+	TObjectPtr<class UMaterialInterface> Enamel;
+
+	UPROPERTY()
+	TObjectPtr<class UMaterialInstanceDynamic> Coat;
+
+	int32 Finish = 0;
+
 	static constexpr float ExitSpeedKmh = 2.f;
 
 	UPROPERTY()

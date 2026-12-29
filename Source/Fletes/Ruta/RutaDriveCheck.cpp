@@ -5,6 +5,10 @@
 #include "RutaLevel.h"
 #include "RutaMover.h"
 #include "RutaPickup.h"
+#include "RutaTraffic.h"
+#include "RutaTunnel.h"
+#include "Components/StaticMeshComponent.h"
+#include "EngineUtils.h"
 #include "Engine/StaticMeshActor.h"
 #include "Engine/World.h"
 #include "Misc/AutomationTest.h"
@@ -86,6 +90,12 @@ void FRutaDriveCheck::Tick(ARutaController& PC, float Dt)
 		return;
 	}
 
+	if (Stage == EStage::Workshop)
+	{
+		CheckWorkshop(PC);
+		return;
+	}
+
 	if (Elapsed < Next)
 	{
 		return;
@@ -99,10 +109,23 @@ void FRutaDriveCheck::Tick(ARutaController& PC, float Dt)
 	case EStage::Selection:
 		CheckCrew(PC);
 		break;
+	case EStage::Workshop:
+		break;
 	case EStage::Start:
+
+		if (!CheckLanes(PC))
+		{
+			Finish(false, TEXT("Túnel ausente o carril obstruido"));
+			return;
+		}
+
 		Photo(TEXT("RutaInicio"));
-		Stage = EStage::Loading;
+		Stage = FParse::Param(FCommandLine::Get(), TEXT("RutaTrafico")) ? EStage::Crossing : EStage::Loading;
+		CrossingStart = Elapsed;
 		Next = Elapsed + 0.6;
+		break;
+	case EStage::Crossing:
+		CheckCrossing(PC);
 		break;
 	case EStage::Loading:
 	case EStage::Unloading:
@@ -171,7 +194,7 @@ void FRutaDriveCheck::CheckCrew(ARutaController& PC)
 
 		UE_LOG(LogTemp, Display, TEXT("RUTA_CREW PASS %s / %s"), *Crew[Profile].Name,
 		       *Crew[Profile].Outfits[Style].Name);
-		Stage = EStage::Start;
+		Stage = FParse::Param(FCommandLine::Get(), TEXT("RutaTaller")) ? EStage::Workshop : EStage::Start;
 		Next = Elapsed + 0.7;
 		return;
 	}
@@ -271,6 +294,122 @@ void FRutaDriveCheck::HandleFreight(ARutaController& PC)
 	PC.Cargo();
 }
 
+bool FRutaDriveCheck::CheckLanes(ARutaController& PC)
+{
+	UWorld* World = PC.GetWorld();
+	TActorIterator<ARutaTraffic> Road(World);
+	TActorIterator<ARutaTunnel> Tunnel(World);
+
+	if (!Road || !Tunnel)
+	{
+		return false;
+	}
+
+	Traffic = *Road;
+	const FCollisionObjectQueryParams Static(ECC_WorldStatic);
+	const FCollisionShape Truck = FCollisionShape::MakeBox(FVector(238, 96, 86));
+	const FVector Lift(0, 0, 100);
+
+	for (const auto* Lane : {&Traffic->Outbound, &Traffic->Inbound})
+	{
+
+		for (int32 I = 0; I < Lane->Num(); ++I)
+		{
+			const FVector A = (*Lane)[I] + Lift;
+			const FVector B = (*Lane)[(I + 1) % Lane->Num()] + Lift;
+			FHitResult Hit;
+
+			if (World->SweepSingleByObjectType(Hit, A, B, (B - A).Rotation().Quaternion(), Static, Truck))
+			{
+				UE_LOG(LogTemp, Error, TEXT("RUTA_TUNEL Bloqueo en %s por %s"), *A.ToString(),
+				       *GetNameSafe(Hit.GetComponent()));
+				return false;
+			}
+
+		}
+
+	}
+
+	return Traffic->Outbound.Num() > 2 && Traffic->Inbound.Num() > 2;
+}
+
+void FRutaDriveCheck::CheckCrossing(ARutaController& PC)
+{
+	// El carril de salida va hacia Y negativo en la recta después del túnel.
+	const FVector Spot(15224, -2140, 98);
+	constexpr double MaxWaitSeconds = 18;
+
+	if (Elapsed - CrossingStart > MaxWaitSeconds)
+	{
+		Finish(false, TEXT("El tráfico no dio paso al peatón o no retomó la marcha"));
+		return;
+	}
+
+	if (WaitingCar.IsValid())
+	{
+
+		if (bCrossing)
+		{
+
+			if (FVector::Dist(StoppedAt, WaitingCar->GetComponentLocation()) > 3)
+			{
+				Finish(false, TEXT("Un auto avanzó con el peatón en su carril"));
+				return;
+			}
+
+			PC.Driver->SetActorTransform(StartDriver, false, nullptr, ETeleportType::TeleportPhysics);
+			PC.SetControlRotation(FRotator(-15, StartDriver.Rotator().Yaw, 0));
+			bCrossing = false;
+		}
+		else if (WaitingCar->GetComponentLocation().Y < Spot.Y - 250)
+		{
+			UE_LOG(LogTemp, Display, TEXT("RUTA_TRAFICO PASS frenado y reanudación"));
+			Stage = EStage::Loading;
+		}
+
+		return;
+	}
+
+	TInlineComponentArray<UStaticMeshComponent*> Meshes(Traffic.Get());
+
+	for (UStaticMeshComponent* Mesh : Meshes)
+	{
+		const FVector Delta = Mesh->GetComponentLocation() - Spot;
+
+		if (FMath::Abs(Delta.X) > 130 || Delta.Y < -350 || Delta.Y > 2350)
+		{
+			continue;
+		}
+
+		if (!bCrossing)
+		{
+			return;
+		}
+
+		// 245 de semilargo, 105 de margen, 37 de cápsula y 18 de sonda. Tolerar 2 cm.
+
+		if (FMath::Abs(Delta.Y - 405) < 2)
+		{
+			WaitingCar = Mesh;
+			StoppedAt = Mesh->GetComponentLocation();
+			Photo(TEXT("RutaRamal"));
+			Next = Elapsed + .6;
+			return;
+		}
+
+	}
+
+	if (!bCrossing)
+	{
+		StartDriver = PC.Driver->GetActorTransform();
+		PC.Driver->SetActorLocationAndRotation(Spot, FRotator(0, 90, 0), false, nullptr,
+		                                       ETeleportType::TeleportPhysics);
+		PC.SetControlRotation(FRotator(-11, 90, 0));
+		bCrossing = true;
+	}
+
+}
+
 void FRutaDriveCheck::Drive(ARutaController& PC, float Dt)
 {
 	const double Now = FPlatformTime::Seconds();
@@ -303,7 +442,10 @@ void FRutaDriveCheck::Drive(ARutaController& PC, float Dt)
 		++RoadIndex;
 	}
 
-	const FVector Aim = Road[RoadIndex] - Position;
+	// Entrar al carril derecho tras el playón y volver al centro para descargar.
+	const double LaneWeight =
+	    FMath::Clamp(FMath::Min(Road[RoadIndex].X, Road.Last().X - Road[RoadIndex].X) / 3500., 0., 1.);
+	const FVector Aim = Road[RoadIndex] + FVector(0, 224 * LaneWeight, 0) - Position;
 	const float Error = FMath::FindDeltaAngleDegrees(float(Truck.GetActorRotation().Yaw), float(Aim.Rotation().Yaw));
 	const float Steer = FMath::Clamp(Error / FullSteerDegrees, -1.f, 1.f);
 	const double Remaining = Road.Last().X - Position.X;
@@ -313,8 +455,25 @@ void FRutaDriveCheck::Drive(ARutaController& PC, float Dt)
 	constexpr double DecelerationCmPerSec2 = 575;
 	const double BrakingCm = FMath::Square(Speed / ARutaPickup::CmPerSecondToKmh) / (2 * DecelerationCmPerSec2);
 	const bool bStop = Remaining < ArrivalToleranceCm || Remaining < BrakingCm;
-	Truck.Drive(!bStop && Speed < CruiseKmh, bStop && Speed > BrakeReleaseKmh, Steer, bStop && Speed < HandbrakeKmh);
+	const double Gap = Traffic->Headway(Truck.GetActorTransform());
+	const float Limit = FMath::Clamp(float((Gap - 715) * .042), 0.f, CruiseKmh);
+	const bool Brake = bStop || Speed > Limit + 2;
+	Truck.Drive(!bStop && Speed < Limit, Brake && Speed > BrakeReleaseKmh, Steer,
+	            (bStop || Gap < 715) && Speed < HandbrakeKmh);
 	PC.SetControlRotation(Truck.ChaseAngle(Dt, 0, -14));
+
+	if (Position.X >= 11150 && Position.X < 16950 && !FrameTimesMs.IsEmpty())
+	{
+		TunnelFramesMs.Add(FrameTimesMs.Last());
+	}
+
+	constexpr double Stations[] = {9710, 12000, 14350, 17800};
+	const TCHAR* Captures[] = {TEXT("RutaPortal"), TEXT("RutaTunel"), TEXT("RutaCruce"), TEXT("RutaSalida")};
+
+	if (NextPortal < UE_ARRAY_COUNT(Stations) && Position.X >= Stations[NextPortal])
+	{
+		Photo(Captures[NextPortal++]);
+	}
 
 	if (!bPhoto && Position.X > Road.Last().X * 0.27)
 	{
@@ -324,6 +483,28 @@ void FRutaDriveCheck::Drive(ARutaController& PC, float Dt)
 
 	if (bStop && Truck.Stopped() && PC.NearStore() && !FrameTimesMs.IsEmpty())
 	{
+
+		if (TunnelFramesMs.IsEmpty() || !Traffic->Circulating())
+		{
+			Finish(false, TEXT("Sin tráfico o sin cruce del túnel"));
+			return;
+		}
+
+		TunnelFramesMs.Sort();
+		const int32 Samples = TunnelFramesMs.Num();
+		double Total = 0;
+		int32 Slow = 0;
+
+		for (double Ms : TunnelFramesMs)
+		{
+			Total += Ms;
+			Slow += Ms > 1000. / 30.;
+		}
+
+		UE_LOG(LogTemp, Display,
+		       TEXT("RUTA_TUNEL PASS autos=%d frames=%d fps=%.1f p95_ms=%.2f max_ms=%.2f slow_frames=%d"),
+		       Traffic->Fleet.Num(), Samples, Samples * 1000. / Total, TunnelFramesMs[int32(Samples * .95)],
+		       TunnelFramesMs.Last(), Slow);
 		Truck.Park(true);
 		ReportDrive(Position);
 		Stage = EStage::Parking;
@@ -355,6 +536,13 @@ void FRutaDriveCheck::ReportDrive(const FVector& Position)
 
 void FRutaDriveCheck::Verify(const ARutaController& PC)
 {
+
+	if (Visit == EVisit::Done && PC.Truck->FinishIndex() != 1)
+	{
+		Finish(false, TEXT("La chata perdió la pintura al completar el viaje"));
+		return;
+	}
+
 	const auto& Person = PC.Route->Crew[Profile];
 
 	if (!PC.Driver->Wearing(Person.Mesh, Person.Outfits[Style].Atlas))

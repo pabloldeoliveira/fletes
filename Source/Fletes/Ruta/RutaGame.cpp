@@ -4,6 +4,9 @@
 #include "RutaLevel.h"
 #include "RutaMover.h"
 #include "RutaPickup.h"
+#include "RutaWorkshop.h"
+#include "RutaConversation.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/InputComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -31,6 +34,9 @@ namespace
 	constexpr double CrateSpacingCm = 103;
 	constexpr double MinGroundNormalZ = 0.7;
 	constexpr float DefaultPitchDegrees = -15.f;
+	// Separar las caras en pantalla sin bloquear el giro libre del mouse al hablar.
+	constexpr float ConversationPitchDegrees = -7.f;
+	constexpr float ConversationYawOffsetDegrees = -42.f;
 	constexpr float MouseYawScale = 0.22f;
 	constexpr float MousePitchScale = 0.19f;
 } // namespace
@@ -88,6 +94,12 @@ void ARutaController::SetupInputComponent()
 void ARutaController::TogglePause()
 {
 
+	if (Painting())
+	{
+		ClosePaint(false);
+		return;
+	}
+
 	if (bSelecting)
 	{
 		return;
@@ -123,6 +135,12 @@ void ARutaController::HandleReset()
 void ARutaController::RepeatTrip()
 {
 
+	if (Painting())
+	{
+		ClosePaint(true);
+		return;
+	}
+
 	if (bSelecting)
 	{
 		ConfirmPerson();
@@ -139,6 +157,12 @@ void ARutaController::RepeatTrip()
 void ARutaController::BeginPlay()
 {
 	Super::BeginPlay();
+
+	for (TActorIterator<ARutaWorkshop> It(GetWorld()); It; ++It)
+	{
+		Shop = *It;
+		break;
+	}
 
 	for (TActorIterator<ARutaJob> It(GetWorld()); It; ++It)
 	{
@@ -201,7 +225,51 @@ bool ARutaController::Ready() const
 
 bool ARutaController::CanInteract() const
 {
-	return !bSelecting && Ready() && !UGameplayStatics::IsGamePaused(this);
+	return !bSelecting && !Painting() && Ready() && !UGameplayStatics::IsGamePaused(this);
+}
+
+bool ARutaController::NearPeter() const
+{
+	return IsValid(Shop) && IsValid(Driver) && !Driving() && Shop->InReach(Driver->GetActorLocation());
+}
+
+bool ARutaController::Painted() const
+{
+	return GetWorld()->GetTimeSeconds() < PaintedUntil;
+}
+
+void ARutaController::PreviewPaint(int32 Index)
+{
+
+	if (Painting() && Ready())
+	{
+		Truck->Repaint(Index);
+	}
+
+}
+
+void ARutaController::ClosePaint(bool bApply)
+{
+
+	if (!Painting())
+	{
+		return;
+	}
+
+	if (bApply && NearPeter() && Shop->Parked(*Truck))
+	{
+		PaintedUntil = GetWorld()->GetTimeSeconds() + 3;
+	}
+	else if (IsValid(Truck))
+	{
+		Truck->Repaint(OriginalPaint);
+	}
+
+	OriginalPaint = INDEX_NONE;
+	SetViewTarget(Driver);
+	bShowMouseCursor = false;
+	bEnableClickEvents = false;
+	SetInputMode(FInputModeGameOnly());
 }
 
 void ARutaController::ShowPerson(int32 Index, int32 Style)
@@ -231,6 +299,12 @@ void ARutaController::SelectPerson(int32 Index)
 void ARutaController::NextPerson()
 {
 
+	if (Painting())
+	{
+		PreviewPaint((Truck->FinishIndex() + 1) % ARutaPickup::Palette().Num());
+		return;
+	}
+
 	if (bSelecting && Route && !Route->Crew.IsEmpty())
 	{
 		SelectPerson((Person + 1) % Route->Crew.Num());
@@ -241,6 +315,13 @@ void ARutaController::NextPerson()
 void ARutaController::PreviousPerson()
 {
 
+	if (Painting())
+	{
+		const int32 Count = ARutaPickup::Palette().Num();
+		PreviewPaint((Truck->FinishIndex() + Count - 1) % Count);
+		return;
+	}
+
 	if (bSelecting && Route && !Route->Crew.IsEmpty())
 	{
 		SelectPerson((Person + Route->Crew.Num() - 1) % Route->Crew.Num());
@@ -250,6 +331,25 @@ void ARutaController::PreviousPerson()
 
 void ARutaController::ChangeOutfit()
 {
+
+	if (Painting())
+	{
+		ClosePaint(false);
+		return;
+	}
+
+	if (CanInteract() && NearPeter() && !Freight.Carrying() && Shop->Parked(*Truck))
+	{
+		Driver->GetCharacterMovement()->StopMovementImmediately();
+		OriginalPaint = Truck->FinishIndex();
+		Shop->Conversation->Silence();
+		Shop->FrameTruck(*Truck);
+		SetViewTarget(Shop);
+		bShowMouseCursor = true;
+		bEnableClickEvents = true;
+		SetInputMode(FInputModeGameAndUI().SetHideCursorDuringCapture(false));
+		return;
+	}
 
 	if (bSelecting && Route && Route->Crew.IsValidIndex(Person))
 	{
@@ -481,6 +581,15 @@ void ARutaController::UseTruck()
 		Driver->SetSeated(false);
 		Possess(Driver);
 	}
+	else if (NearPeter())
+	{
+		PaintedUntil = 0;
+		const FVector Listener = Driver->GetActorLocation();
+		const float Bearing = (Shop->Counter() - Listener).Rotation().Yaw;
+		Pitch = ConversationPitchDegrees;
+		SetControlRotation(FRotator(Pitch, Bearing + ConversationYawOffsetDegrees, 0));
+		Shop->Talk(Listener);
+	}
 	else if (CanEnter())
 	{
 		Driver->SetSeated(true);
@@ -515,6 +624,17 @@ void ARutaController::Recover()
 
 		if (FVector::DistSquared2D(Here, Road[I]) < FVector::DistSquared2D(Here, Road[Nearest]))
 		{
+			// Evitar que R coloque la chata encima de un auto que está pasando.
+			const FCollisionObjectQueryParams Traffic(ECC_WorldDynamic);
+			const auto Clearance = FCollisionShape::MakeBox(FVector(460, 310, 92));
+
+			if (GetWorld()->OverlapAnyTestByObjectType(
+			        Road[I] + FVector(0, 0, 110), FQuat::Identity, Traffic, Clearance,
+			        FCollisionQueryParams(SCENE_QUERY_STAT(RutaRecover), false, Truck)))
+			{
+				continue;
+			}
+
 			Nearest = I;
 		}
 
@@ -542,7 +662,7 @@ void ARutaController::PlayerTick(float Dt)
 
 #endif
 
-	if (bSelecting)
+	if (bSelecting || Painting())
 	{
 		return;
 	}

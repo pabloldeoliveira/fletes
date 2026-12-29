@@ -2,10 +2,25 @@
 
 #include "RutaGame.h"
 #include "RutaPickup.h"
+#include "Application/SlateApplicationBase.h"
+#include "CanvasItem.h"
 #include "Engine/Canvas.h"
 #include "Engine/Engine.h"
 #include "Engine/Font.h"
+#include "Fonts/FontMeasure.h"
 #include "Kismet/GameplayStatics.h"
+#include "Rendering/SlateRenderer.h"
+#include "Styling/CoreStyle.h"
+
+extern ENGINE_API float GAverageFPS;
+
+namespace
+{
+	constexpr float FrameRateMarginPx = 12.f;
+	constexpr float FrameRateHeightPx = 25.f;
+	// En la negrita de Slate, 26 puntos dan 25 píxeles visibles de alto en los dígitos.
+	constexpr float FrameRateFontPoints = 26.f;
+}
 
 void ARutaHUD::DrawHUD()
 {
@@ -20,9 +35,33 @@ void ARutaHUD::DrawHUD()
 	if (PC->Selecting())
 	{
 		DrawCrew(*PC);
-		return;
+	}
+	else if (UGameplayStatics::IsGamePaused(this) || !DrawWorkshop(*PC))
+	{
+		DrawTrip(PC);
 	}
 
+	DrawFrameRate();
+}
+
+void ARutaHUD::DrawFrameRate()
+{
+	const FString Label = FString::Printf(TEXT("%d FPS"), FMath::RoundToInt(GAverageFPS));
+	const auto Font = FCoreStyle::GetDefaultFontStyle(TEXT("Bold"), FrameRateFontPoints);
+	const auto Measure = FSlateApplicationBase::Get().GetRenderer()->GetFontMeasureService();
+	const FVector2D Size = Measure->Measure(Label, Font);
+	const FVector2D Position(Canvas->SizeX - FrameRateMarginPx - Size.X,
+	                         FrameRateMarginPx - (Size.Y - FrameRateHeightPx) * .5);
+	const auto DarkGreen = FLinearColor::FromSRGBColor(FColor(0, 100, 0));
+	FCanvasTextStringViewItem Item(Position, Label, GEngine->GetLargeFont(), DarkGreen);
+	Item.SlateFontInfo = Font;
+	Item.bOutlined = true;
+	Item.OutlineColor = FLinearColor(1.f, 1.f, 1.f, .8f);
+	Canvas->DrawItem(Item);
+}
+
+void ARutaHUD::DrawTrip(const ARutaController* PC)
+{
 	const FRutaManifest& Job = PC->Manifest();
 	const FRutaPrompt Prompt = PC->Prompt();
 	const bool bDone = Job.Step() == ERutaStep::Complete;
@@ -63,8 +102,10 @@ void ARutaHUD::DrawHUD()
 		return;
 	}
 
-	Rect(WidthUnits - 142, 32, 110, 31, Panel);
-	Label(TEXT("P   Pausa"), WidthUnits - 87, 47, 17, Paper, true);
+	// Reservar espacio para los FPS, que mantienen su tamaño en ventanas chicas.
+	const float PauseTop = FMath::Max(32.f, (FrameRateHeightPx + 2 * FrameRateMarginPx) / UIScale);
+	Rect(WidthUnits - 142, PauseTop, 110, 31, Panel);
+	Label(TEXT("P   Pausa"), WidthUnits - 87, PauseTop + 15, 17, Paper, true);
 	Rect(32, 32, 349, 106, Panel);
 	Rect(32, 32, 6, 106, Accent);
 	Label(TEXT("PASO DEL PINO    /    FLETE 01"), 55, 55, 16, Accent);
