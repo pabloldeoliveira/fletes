@@ -15,6 +15,10 @@
     Visita a Peter antes del flete y prueba diálogo, estacionamiento, vista previa, cancelación y pintura.
 .PARAMETER Traffic
     Coloca al fletero en el ramal y comprueba el frenado y la reanudación antes de cargar.
+.PARAMETER Geometry
+    Ensaya los destinos originales del túnel y la vuelta a geometría euclídea antes de cargar.
+.PARAMETER Hyperbolic
+    Asigna la salida hiperbólica a La Posta sólo para conducir y descargar con la nueva vista en esta prueba.
 .PARAMETER Build
     Carpeta de la compilación Development, relativa a la raíz del proyecto.
 .PARAMETER Local
@@ -29,6 +33,8 @@ param(
     [switch]$Alternative,
     [switch]$Workshop,
     [switch]$Traffic,
+    [switch]$Geometry,
+    [Alias('Poincare')][switch]$Hyperbolic,
     [Parameter(ParameterSetName = 'Paquete')][string]$Build = 'Src/Prototipo2/Windows',
     [Parameter(ParameterSetName = 'Proyecto', Mandatory)][switch]$Local
 )
@@ -78,6 +84,14 @@ if ($Traffic) {
     $Options += '-RutaTrafico'
 }
 
+if ($Geometry) {
+    $Options += '-RutaGeometria'
+}
+
+if ($Hyperbolic) {
+    $Options += '-RutaHiperbolica'
+}
+
 if ($Screenshots) {
     $Options += '-RutaPhotos'
 }
@@ -108,6 +122,15 @@ $Selected = $Lines -match "RUTA_CREW PASS El $Person /"
 $Passed = $Lines -match 'RUTA_CHECK PASS Entregados 3/3'
 $Drive = $Lines -match 'RUTA_DRIVE '
 $Tunnel = $Lines -match 'RUTA_TUNEL PASS'
+$ExitSection = $Lines -match 'RUTA_SALIDA PASS'
+
+if ($Geometry -and -not ($Lines -match 'RUTA_PORTALES PASS')) {
+    throw "Falló el cambio de geometría en las bocas. Revisá $Log"
+}
+
+if ($Hyperbolic -and -not ($Lines -match 'RUTA_HIPERBOLICA PASS')) {
+    throw "No se verificó la vista hiperbólica al descargar en La Posta. Revisá $Log"
+}
 
 if ($Workshop -and -not ($Lines -match 'RUTA_TALLER PASS')) {
     throw "El taller no completó su prueba. Revisá $Log"
@@ -117,13 +140,13 @@ if ($Traffic -and -not ($Lines -match 'RUTA_TRAFICO PASS')) {
     throw "Falló la prueba de frenado en el ramal. Revisá $Log"
 }
 
-if ($Game.ExitCode -ne 0 -or $Failures -or -not $Selected -or -not $Passed -or -not $Drive -or -not $Tunnel) {
+if ($Game.ExitCode -ne 0 -or $Failures -or -not $Selected -or -not $Passed -or -not $Drive -or -not $Tunnel -or -not $ExitSection) {
     $Failures | Select-Object -First 5
     throw "Falló la prueba. Revisá $Log"
 }
 
-if ($Lines -match 'RUTA_(DRIVE|TALLER|TUNEL) .*slow_frames=[1-9]') {
-    Write-Warning "Hubo cuadros de más de 33,3 ms. Revisá el taller, el túnel o la conducción en $Log"
+if ($Lines -match 'RUTA_(DRIVE|TALLER|TUNEL|SALIDA) .*slow_frames=[1-9]') {
+    Write-Warning "Hubo cuadros de más de 33,3 ms. Revisá el taller, el túnel, la salida o la conducción en $Log"
 }
 
 Write-Output "Prueba completa. Registro y capturas en $Run"

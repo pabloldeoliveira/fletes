@@ -11,7 +11,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import crew
 import pickup
 import valley
-from geometry import Model
 
 # El generador del mapa y el del asfalto usan secuencias independientes.
 SCENERY_SEED = 77
@@ -145,12 +144,10 @@ def main():
     model("Rueda", pickup.wheel(), mat)
     model("Fletero", crew.mover(), mat)
     model("Cajon", crew.crate(), mat)
-    ground = Model()
-    ground.box((15000, 0, -65), (110000, 81000, 130), "92ab58")
     kit = {
         n: model(n, shape, mat, solid)
         for n, shape, solid in (
-            ("Suelo", ground, True),
+            ("Suelo", valley.ground(), True),
             ("Asfalto", valley.road(), False),
             ("Galpon", valley.lodge(False), True),
             ("Almacen", valley.lodge(True), True),

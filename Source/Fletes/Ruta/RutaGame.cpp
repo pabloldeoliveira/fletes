@@ -1,6 +1,7 @@
 #include "RutaGame.h"
 
 #include "RutaHUD.h"
+#include "RutaGeometryCamera.h"
 #include "RutaLevel.h"
 #include "RutaMover.h"
 #include "RutaPickup.h"
@@ -50,6 +51,7 @@ ARutaMode::ARutaMode()
 
 ARutaController::ARutaController()
 {
+	PlayerCameraManagerClass = ARutaGeometryCamera::StaticClass();
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> Box(TEXT("/Game/Ruta/Modelos/Cajon/StaticMeshes/Cajon"));
 	Crate = Box.Object;
 }
@@ -57,6 +59,7 @@ ARutaController::ARutaController()
 void ARutaController::OnPossess(APawn* InPawn)
 {
 	Super::OnPossess(InPawn);
+	GetWorld()->GetSubsystem<URutaGeometry>()->ForgetPath();
 
 	if (ARutaMover* Walker = Cast<ARutaMover>(InPawn))
 	{
@@ -74,6 +77,39 @@ void ARutaController::OnPossess(APawn* InPawn)
 	SetControlRotation(FRotator(Pitch, InPawn->GetActorRotation().Yaw, 0));
 }
 
+bool ARutaController::ProjectMarker(const FVector& Point, FVector2D& Screen) const
+{
+	const auto* Camera = Cast<ARutaGeometryCamera>(PlayerCameraManager);
+	return ProjectWorldLocationToScreen(Camera ? Camera->View().Project(Point) : Point, Screen, true);
+}
+
+bool ARutaController::PostProcessWorldToScreen(FVector WorldLocation, FVector2D& ScreenLocation,
+                                               bool bPlayerViewportRelative) const
+{
+
+	if (!Super::PostProcessWorldToScreen(WorldLocation, ScreenLocation, bPlayerViewportRelative))
+	{
+		return false;
+	}
+
+	const auto* Camera = Cast<ARutaGeometryCamera>(PlayerCameraManager);
+
+	if (Camera && Camera->Amount() != 0)
+	{
+		int32 Width = 0, Height = 0;
+		GetViewportSize(Width, Height);
+
+		if (Width > 0 && Height > 0)
+		{
+			const FVector2D Center(Width * .5, Height * .5);
+			ScreenLocation = Center + Center * FRutaLens::Display((ScreenLocation - Center) / Center, Camera->Amount());
+		}
+
+	}
+
+	return true;
+}
+
 void ARutaController::SetupInputComponent()
 {
 	Super::SetupInputComponent();
@@ -82,6 +118,9 @@ void ARutaController::SetupInputComponent()
 	InputComponent->BindKey(EKeys::Right, IE_Pressed, this, &ARutaController::NextPerson);
 	InputComponent->BindKey(EKeys::Down, IE_Pressed, this, &ARutaController::NextPerson);
 	InputComponent->BindKey(EKeys::C, IE_Pressed, this, &ARutaController::ChangeOutfit);
+	InputComponent->BindKey(EKeys::V, IE_Pressed, this, &ARutaController::SwitchView);
+	InputComponent->BindKey(EKeys::One, IE_Pressed, this, &ARutaController::ChooseHyperbolic).bExecuteWhenPaused = true;
+	InputComponent->BindKey(EKeys::Two, IE_Pressed, this, &ARutaController::ChooseSpherical).bExecuteWhenPaused = true;
 	InputComponent->BindKey(EKeys::G, IE_Pressed, this, &ARutaController::Cargo);
 	InputComponent->BindKey(EKeys::E, IE_Pressed, this, &ARutaController::UseTruck);
 	InputComponent->BindKey(EKeys::Enter, IE_Pressed, this, &ARutaController::RepeatTrip);
@@ -89,6 +128,37 @@ void ARutaController::SetupInputComponent()
 	InputComponent->BindKey(EKeys::P, IE_Pressed, this, &ARutaController::TogglePause).bExecuteWhenPaused = true;
 	InputComponent->BindKey(EKeys::Q, IE_Pressed, this, &ARutaController::QuitFromPause).bExecuteWhenPaused = true;
 	InputComponent->BindKey(EKeys::R, IE_Pressed, this, &ARutaController::HandleReset).bExecuteWhenPaused = true;
+}
+
+void ARutaController::SwitchView()
+{
+	auto* Camera = Cast<ARutaGeometryCamera>(PlayerCameraManager);
+
+	if (Camera && CanInteract())
+	{
+		Camera->ToggleVariant(GetWorld()->GetSubsystem<URutaGeometry>()->Current());
+	}
+
+}
+
+void ARutaController::ChooseHyperbolic()
+{
+
+	if (UGameplayStatics::IsGamePaused(this))
+	{
+		CastChecked<ARutaGeometryCamera>(PlayerCameraManager)->ToggleVariant(ERutaGeometry::Hyperbolic);
+	}
+
+}
+
+void ARutaController::ChooseSpherical()
+{
+
+	if (UGameplayStatics::IsGamePaused(this))
+	{
+		CastChecked<ARutaGeometryCamera>(PlayerCameraManager)->ToggleVariant(ERutaGeometry::Spherical);
+	}
+
 }
 
 void ARutaController::TogglePause()
@@ -601,6 +671,7 @@ void ARutaController::UseTruck()
 
 void ARutaController::ReturnToRoad(int32 Index)
 {
+	GetWorld()->GetSubsystem<URutaGeometry>()->ForgetPath();
 	const auto& Road = Route->Road;
 	const FVector Direction = Road[FMath::Min(Index + 1, Road.Num() - 1)] - Road[FMath::Max(0, Index - 1)];
 	Truck->Recover(FTransform(Direction.Rotation(), Road[Index] + FVector(0, 0, 32)));
@@ -652,6 +723,11 @@ void ARutaController::PlayerTick(float Dt)
 		return;
 	}
 
+	if (!bSelecting && !Painting() && IsLocalController())
+	{
+		GetWorld()->GetSubsystem<URutaGeometry>()->Observe(GetPawn()->GetActorLocation());
+	}
+
 #if WITH_DEV_AUTOMATION_TESTS
 
 	if (Check)
@@ -669,7 +745,8 @@ void ARutaController::PlayerTick(float Dt)
 
 	const float X = PlayerInput->GetRawKeyValue(EKeys::MouseX);
 	const float Y = PlayerInput->GetRawKeyValue(EKeys::MouseY);
-	Pitch = FMath::Clamp(Pitch + Y * MousePitchScale, -56.f, 13.f);
+	Pitch = FMath::Clamp(Pitch + Y * MousePitchScale, -56.f, 89.f);
+	const float ArmPitch = FMath::Min(Pitch, MaxArmPitch);
 	const float Steer = float(IsInputKeyDown(EKeys::D)) - float(IsInputKeyDown(EKeys::A));
 	const bool bForward = IsInputKeyDown(EKeys::W);
 	const bool bBack = IsInputKeyDown(EKeys::S);
@@ -678,13 +755,13 @@ void ARutaController::PlayerTick(float Dt)
 	{
 		Orbit =
 		    IsInputKeyDown(EKeys::RightMouseButton) ? Orbit + X * MouseYawScale : FMath::FInterpTo(Orbit, 0.f, Dt, 5.f);
-		SetControlRotation(Truck->ChaseAngle(Dt, Orbit, Pitch));
+		SetControlRotation(Truck->ChaseAngle(Dt, Orbit, ArmPitch));
 		Truck->Drive(bForward, bBack, Steer, IsInputKeyDown(EKeys::SpaceBar));
 	}
 	else
 	{
 		const float Yaw = GetControlRotation().Yaw + X * MouseYawScale;
-		SetControlRotation(FRotator(Pitch, Yaw, 0));
+		SetControlRotation(FRotator(ArmPitch, Yaw, 0));
 		const FRotationMatrix Frame(FRotator(0, Yaw, 0));
 		Driver->AddMovementInput(Frame.GetUnitAxis(EAxis::X), float(bForward) - float(bBack));
 		Driver->AddMovementInput(Frame.GetUnitAxis(EAxis::Y), Steer);

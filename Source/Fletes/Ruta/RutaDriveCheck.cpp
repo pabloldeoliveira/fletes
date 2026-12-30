@@ -2,6 +2,8 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "RutaGame.h"
+#include "RutaGeometryCamera.h"
+#include "RutaPortal.h"
 #include "RutaLevel.h"
 #include "RutaMover.h"
 #include "RutaPickup.h"
@@ -122,7 +124,16 @@ void FRutaDriveCheck::Tick(ARutaController& PC, float Dt)
 		Photo(TEXT("RutaInicio"));
 		Stage = FParse::Param(FCommandLine::Get(), TEXT("RutaTrafico")) ? EStage::Crossing : EStage::Loading;
 		CrossingStart = Elapsed;
+
+		if (FParse::Param(FCommandLine::Get(), TEXT("RutaGeometria")))
+		{
+			Stage = EStage::Geometry;
+		}
+
 		Next = Elapsed + 0.6;
+		break;
+	case EStage::Geometry:
+		CheckGeometry(PC);
 		break;
 	case EStage::Crossing:
 		CheckCrossing(PC);
@@ -259,6 +270,13 @@ void FRutaDriveCheck::HandleFreight(ARutaController& PC)
 			return;
 		}
 
+		// El mismo recorrido y la misma semilla permiten comparar las vistas. Nunca se guarda el nivel.
+
+		if (Passage.IsValid() && FParse::Param(FCommandLine::Get(), TEXT("RutaHiperbolica")))
+		{
+			Passage->LaPosta->Destination = ERutaGeometry::Hyperbolic;
+		}
+
 		Stage = EStage::Driving;
 		Next = Elapsed + 0.65;
 		return;
@@ -306,6 +324,7 @@ bool FRutaDriveCheck::CheckLanes(ARutaController& PC)
 	}
 
 	Traffic = *Road;
+	Passage = *Tunnel;
 	const FCollisionObjectQueryParams Static(ECC_WorldStatic);
 	const FCollisionShape Truck = FCollisionShape::MakeBox(FVector(238, 96, 86));
 	const FVector Lift(0, 0, 100);
@@ -359,6 +378,12 @@ void FRutaDriveCheck::CheckCrossing(ARutaController& PC)
 
 			PC.Driver->SetActorTransform(StartDriver, false, nullptr, ETeleportType::TeleportPhysics);
 			PC.SetControlRotation(FRotator(-15, StartDriver.Rotator().Yaw, 0));
+
+			if (FParse::Param(FCommandLine::Get(), TEXT("RutaHiperbolica")))
+			{
+				PC.GetWorld()->GetSubsystem<URutaGeometry>()->SetGeometry(ERutaGeometry::Euclidean);
+			}
+
 			bCrossing = false;
 		}
 		else if (WaitingCar->GetComponentLocation().Y < Spot.Y - 250)
@@ -405,6 +430,14 @@ void FRutaDriveCheck::CheckCrossing(ARutaController& PC)
 		PC.Driver->SetActorLocationAndRotation(Spot, FRotator(0, 90, 0), false, nullptr,
 		                                       ETeleportType::TeleportPhysics);
 		PC.SetControlRotation(FRotator(-11, 90, 0));
+
+		// En el ensayo combinado se observa el frenado desde el destino de la boca lateral.
+
+		if (Passage.IsValid() && FParse::Param(FCommandLine::Get(), TEXT("RutaHiperbolica")))
+		{
+			PC.GetWorld()->GetSubsystem<URutaGeometry>()->SetGeometry(Passage->Autopista->Destination);
+		}
+
 		bCrossing = true;
 	}
 
@@ -466,9 +499,14 @@ void FRutaDriveCheck::Drive(ARutaController& PC, float Dt)
 	{
 		TunnelFramesMs.Add(FrameTimesMs.Last());
 	}
+	else if (Position.X >= 16950 && !FrameTimesMs.IsEmpty())
+	{
+		CurvedFramesMs.Add(FrameTimesMs.Last());
+	}
 
-	constexpr double Stations[] = {9710, 12000, 14350, 17800};
-	const TCHAR* Captures[] = {TEXT("RutaPortal"), TEXT("RutaTunel"), TEXT("RutaCruce"), TEXT("RutaSalida")};
+	constexpr double Stations[] = {9710, 12000, 14350, 17800, 21400};
+	const TCHAR* Captures[] = {TEXT("RutaPortal"), TEXT("RutaTunel"), TEXT("RutaCruce"), TEXT("RutaSalida"),
+	                           TEXT("RutaCurva")};
 
 	if (NextPortal < UE_ARRAY_COUNT(Stations) && Position.X >= Stations[NextPortal])
 	{
@@ -490,21 +528,31 @@ void FRutaDriveCheck::Drive(ARutaController& PC, float Dt)
 			return;
 		}
 
-		TunnelFramesMs.Sort();
-		const int32 Samples = TunnelFramesMs.Num();
-		double Total = 0;
-		int32 Slow = 0;
-
-		for (double Ms : TunnelFramesMs)
+		if (CurvedFramesMs.IsEmpty() || !Passage.IsValid() || PC.GetWorld()->GetSubsystem<URutaGeometry>()->InPassage())
 		{
-			Total += Ms;
-			Slow += Ms > 1000. / 30.;
+			Finish(false, TEXT("No se completó el cruce de la galería"));
+			return;
 		}
 
-		UE_LOG(LogTemp, Display,
-		       TEXT("RUTA_TUNEL PASS autos=%d frames=%d fps=%.1f p95_ms=%.2f max_ms=%.2f slow_frames=%d"),
-		       Traffic->Fleet.Num(), Samples, Samples * 1000. / Total, TunnelFramesMs[int32(Samples * .95)],
-		       TunnelFramesMs.Last(), Slow);
+		const auto Report = [&](const TCHAR* Id, TArray<double>& Times)
+		{
+			Times.Sort();
+			const int32 Samples = Times.Num();
+			double Total = 0;
+			int32 Slow = 0;
+
+			for (double Ms : Times)
+			{
+				Total += Ms;
+				Slow += Ms > 1000. / 30.;
+			}
+
+			UE_LOG(LogTemp, Display, TEXT("%s PASS autos=%d frames=%d fps=%.1f p95_ms=%.2f max_ms=%.2f slow_frames=%d"),
+			       Id, Traffic->Fleet.Num(), Samples, Samples * 1000. / Total, Times[int32(Samples * .95)],
+			       Times.Last(), Slow);
+		};
+		Report(TEXT("RUTA_TUNEL"), TunnelFramesMs);
+		Report(TEXT("RUTA_SALIDA"), CurvedFramesMs);
 		Truck.Park(true);
 		ReportDrive(Position);
 		Stage = EStage::Parking;
@@ -536,6 +584,42 @@ void FRutaDriveCheck::ReportDrive(const FVector& Position)
 
 void FRutaDriveCheck::Verify(const ARutaController& PC)
 {
+
+	if (!Passage.IsValid())
+	{
+		Finish(false, TEXT("El túnel ya no está en la ruta de prueba"));
+		return;
+	}
+
+	const auto* Exit = Passage->LaPosta.Get();
+	const auto Expected = Exit->bChangeOnExit ? Exit->Destination : ERutaGeometry::Euclidean;
+
+	if (PC.GetWorld()->GetSubsystem<URutaGeometry>()->Current() != Expected)
+	{
+		Finish(false, TEXT("No se conservó el modo de La Posta tras bajar de la chata"));
+		return;
+	}
+
+	const auto* Camera = Cast<ARutaGeometryCamera>(PC.PlayerCameraManager);
+
+	if (Expected == ERutaGeometry::Spherical && (!Camera || !Camera->IsClosed() || Camera->Weights().Spherical != 1))
+	{
+		Finish(false, TEXT("No se conservó la vista esférica al descargar"));
+		return;
+	}
+
+	if (FParse::Param(FCommandLine::Get(), TEXT("RutaHiperbolica")))
+	{
+
+		if (Expected != ERutaGeometry::Hyperbolic || !Camera || Camera->Weights().Hyperbolic != 1 ||
+		    Camera->Amount() != 0)
+		{
+			Finish(false, TEXT("No se conservó la vista hiperbólica al bajar de la chata"));
+			return;
+		}
+
+		UE_LOG(LogTemp, Display, TEXT("RUTA_HIPERBOLICA PASS"));
+	}
 
 	if (Visit == EVisit::Done && PC.Truck->FinishIndex() != 1)
 	{

@@ -23,6 +23,7 @@ private:
 		Selection,
 		Workshop,
 		Start,
+		Geometry,
 		Crossing,
 		Loading,
 		Driving,
@@ -60,6 +61,11 @@ private:
 	 * @param PC Controlador que sitúa al peatón en el cruce de prueba.
 	 */
 	void CheckCrossing(ARutaController& PC);
+
+	/** @brief Ensaya las distintas bocas y permite comparar las vistas desde un mismo lugar.
+	 * @param PC Controlador de la partida de prueba.
+	 */
+	void CheckGeometry(ARutaController& PC);
 
 	/**
 	 * @brief Sigue la ruta y detiene la camioneta al llegar al playón.
@@ -124,6 +130,9 @@ private:
 	int32 RoadIndex = 0;
 	bool bPhoto = false;
 	TWeakObjectPtr<class ARutaTraffic> Traffic;
+	TWeakObjectPtr<class ARutaTunnel> Passage;
+	int32 GeometryStep = 0;
+	TArray<double> CurvedFramesMs;
 	bool bCrossing = false;
 	double CrossingStart = 0;
 	TWeakObjectPtr<class UStaticMeshComponent> WaitingCar;

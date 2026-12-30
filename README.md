@@ -17,11 +17,14 @@ En El Pinar, acercate al cajón que marca la flecha. Levantalo con **G** y volv�
 | G | Tomar o dejar el cajón marcado | — |
 | E | Hablar si estás cerca de Peter o subir a la chata con las manos libres | Bajar una vez detenido |
 | C | Abrir la carta de colores junto a Peter con la chata estacionada | — |
+| V | Alternar entre la vista original y la proyección 3D después de salir del túnel | Igual que a pie |
 | Espacio | — | Freno de mano |
 | R | Volver con la chata al camino | Enderezar y recuperar la chata |
-| P | Pausa | Pausa |
+| P | Pausar y elegir vistas con 1 y 2 | Igual que a pie |
 
 En pausa, **P** continúa, **R** reinicia el viaje y **Q** sale. En el ejecutable también podés pausar con **Esc**.
+
+En **P → Geometrías**, pulsá **1** para cambiar la vista hiperbólica o **2** para cambiar la esférica. La columna iluminada indica la opción elegida. Podés elegir antes de entrar al túnel, incluso desde la zona euclídea. Las preferencias se guardan por separado en `GameUserSettings.ini`.
 
 ## Túnel del Flete y tráfico
 
@@ -30,9 +33,51 @@ Salí de El Pinar por la ruta hacia La Posta y mantenete a la derecha. A unos 11
 - **Derecho** salís hacia La Posta para completar la entrega.
 - **A la izquierda** tomás el ramal de la autopista, que da una vuelta y vuelve a la ruta antes del túnel. Bajá la velocidad y dejá pasar a los autos que vienen de frente antes de doblar.
 
-La conexión también se puede recorrer al revés desde el primer cruce al salir de El Pinar. Por ahora las tres bocas conservan la geometría euclídea.
+La conexión también se puede recorrer al revés desde el primer cruce al salir de El Pinar.
 
 Los siete autos recorren dos carriles en sentidos opuestos. Frenan en las curvas y al encontrar al fletero, la camioneta o una fila de autos. Siguen recorridos fijos sin adelantamientos. En el actor **Autopista y tráfico** podés ajustar la velocidad de crucero y la lista de modelos. La chata sigue usando las físicas de Chaos.
+
+## Geometría de la misión
+
+Cada viaje empieza en geometría euclídea. Al entrar por una boca y salir por otra del mismo túnel se activa el destino de la salida, tanto a pie como al volante. El indicador del flete muestra el modo activo. La vista cambia suavemente durante 0,8 segundos.
+
+| Salida del Túnel del Flete | Modo al salir |
+|---|---|
+| El Pinar, hacia el galpón y el taller | Euclídea |
+| La Posta, hacia la entrega | Esférica |
+| Autopista, por el ramal | Hiperbólica |
+
+Dar marcha atrás y salir por la misma boca conserva el modo. Al subir, bajar o recuperar la camioneta con **R** se cancela el cruce pendiente y se mantiene la geometría vigente. Los autos de tráfico nunca activan los portales.
+
+**Proyección 3D** es la opción inicial de ambas familias. Doblá a la izquierda para ver el espacio hiperbólico o seguí derecho para ver el esférico. Al salir podés alternar con **V** entre la proyección 3D y la lente **Original** de esa familia. Subí la mirada con el mouse para ver el terreno sobre tu cabeza en la esfera.
+
+En la vista hiperbólica el juego transforma posiciones completas en el espacio tridimensional desde el ojo del jugador. Se retiró el aplanamiento vertical del disco anterior. En la vista esférica la superficie de Paso del Pino se cierra alrededor del observador. Las lentes originales actúan sobre la imagen después de renderizar la escena.
+
+La conducción, las colisiones, los metros que muestra el HUD, el tráfico y las reglas del flete siguen usando las coordenadas físicas euclídeas. El selector y la carta de colores conservan la vista normal.
+
+### Configurar un túnel en Unreal
+
+1. Seleccioná el actor **Túnel del Flete** en Paso del Pino. Elegí el componente de la boca que querés editar, por ejemplo `BocaAutopista`.
+2. En **Geometría**, elegí `Destination` o desactivá `Change on Exit` para conservar el modo al salir. Esa boca sigue sirviendo como entrada.
+3. Para otra galería, duplicá el túnel o agregá componentes **Boca de geometría** (`URutaPortal`) a un mismo actor. El eje X positivo de cada componente debe apuntar hacia afuera. Centrá el plano sobre la abertura y ajustá las semiextensiones Y y Z al ancho y la altura. La X solo da grosor a la guía del editor. Usá un actor distinto por túnel.
+4. Guardá el nivel. Las bocas usan su transformación en el mundo, por lo que podés rotar y mover la galería como una unidad. La posición de la ruta y los carriles de tráfico se edita aparte.
+
+### Usar el estado desde C++ o Blueprint
+
+En la partida individual, `GetWorld()->GetSubsystem<URutaGeometry>()` da acceso al estado del mundo. Una misión puede consultar `Current()`, escuchar `OnGeometryChanged` con los modos anterior y actual, o pedir un cambio con `SetGeometry(ERutaGeometry::Hyperbolic)`. Repetir el modo vigente no emite otro evento. Si una mecánica teletransporta al jugador, llamá a `ForgetPath()` antes del salto para evitar cruces ficticios. También se descartan automáticamente saltos de más de 20 metros por cuadro.
+
+`ARutaGeometryCamera` escucha los cruces y combina por separado las dos proyecciones y las lentes. `HyperbolicRadiusCm`, `SphericalRadiusCm`, `Strength` y `TransitionSeconds` se editan en los valores predeterminados de la cámara. `ARutaController::ProjectMarker` usa la misma transformación que las mallas y luego corrige la lente.
+
+El vector histórico `Disco` de `MPC_Proyeccion` contiene la posición del ojo en centímetros y una bandera de activación. La cámara y los materiales usan la misma transformación.
+
+- En H³ el eje X del valle es la geodésica principal. A cada sección transversal de coordenadas `u = (y,z)/R` le corresponde `a = √(1 + |u|²)`. La posición en el hiperboloide es `(a cosh(t), a sinh(t), u)`, con `t = (x − x_ojo)/R`. Un cambio de marco de Lorentz centra la vista en el ojo antes de proyectar en la bola de Poincaré. `MarcoHiperbolico` contiene el par transversal del ojo, su factor temporal e inversa del radio. El radio inicial de 67 m regula cuánto se achica el paisaje a lo largo de la ruta.
+- En S³ se usa una carta estereográfica de radio 52 m con origen debajo del centro del mapa. Si `E` es el ojo respecto de ese origen y `D` es el desplazamiento respecto del ojo, `Curvatura3D` contiene `b = E / (4 R² + |E|²)`. El vector visible es `(D + b |D|²) / (1 + 2 b·D + |b|² |D|²)`. El suelo se prolonga con anillos hasta cerrar la superficie por encima de la cámara. Esta representación cubre la primera intersección con el terreno y no dibuja vueltas sucesivas del mismo objeto.
+
+`RutaCurvedGround.cpp` genera una superficie visual por nivel. El suelo original conserva su colisión. `MI_PaisajeCurvo` hereda de `M_Pintura` y amplía el margen de visibilidad para cada instancia del paisaje y los autos mientras dure la proyección. El margen de 1500 m supera la diagonal del valle. Se excluye el cierre de la esfera para que los vértices de sus anillos externos puedan recorrer distancias mayores. Al volver al modo plano se restaura el material anterior.
+
+Los recursos ya están incluidos en Windows. Para regenerarlos en el editor, `Scripts/Ruta/preparar_geometria.py` crea `M_VistaCurva` si falta y `Scripts/Ruta/preparar_poincare.py` prepara la colección y conecta la proyección en `World Position Offset` de los materiales de Ruta. Conserva las demás salidas y se detiene si encuentra un desplazamiento ajeno. Los modelos nuevos que usen `M_Pintura` heredan el efecto. Para otros materiales, agregá su ruta a `preparar_poincare.py` y ejecutalo con `-ExecutePythonScript`. El mapa original de V58 sigue con su propio sistema de renderizado.
+
+`ModeloVial` en `geometry.py` subdivide el pavimento y la galería al generar los modelos. Se conserva la caja física de `Suelo`. `RutaCurvedGround` crea al cargar una malla visual para las vistas 3D y prolonga su perímetro en anillos hasta cerrar la esfera. Los vértices se proyectan en la GPU sin reconstruir la malla. Al agregar otro escenario, revisá el origen, la altura y las dimensiones de su suelo.
 
 ## Taller de Peter
 
@@ -62,6 +107,11 @@ El mapa de inicio es `/Game/Ruta/PasoDelPino`. Para jugar en el editor alcanza c
 | `RutaWorkshopHUD` | Indicaciones del taller, diálogo y muestras interactivas |
 | `RutaWorkshopCheck` | Pruebas de interacción y mediciones de la visita al taller |
 | `RutaTunnel` | Galería en T, carteles, luces y volúmenes de colisión |
+| `RutaPortal` | Plano de cruce de cada boca y destino configurable |
+| `RutaGeometry` | Estado de geometría por mundo, registro de bocas y notificación de cambios |
+| `RutaGeometryCamera` | Proyección 3D del mundo, preferencias por familia y transición visual |
+| `RutaCurvedGround` | Superficie de juego y cierre del terreno en la esfera |
+| `RutaGeometryCheck` | Ensayos de cruce, regreso y correspondencia de marcadores |
 | `RutaTraffic` | Enlace, defensas, carriles cerrados, avance y frenado de los vehículos |
 | `RutaPickup` | Chasis, ruedas, suspensión, transmisión, frenos y cámara |
 | `RutaAudio` | Motor según revoluciones y golpes de carga, generados en el mezclador de Unreal |
@@ -112,6 +162,12 @@ Desde PowerShell en la raíz del proyecto con UE 5.8 y las herramientas C++ de V
 # Probar el frenado ante el fletero y capturar el ramal y los portales
 .\Scripts\Ruta\Verificar.ps1 -Traffic -Screenshots
 
+# Probar los destinos originales y comparar las cuatro vistas desde la misma posición
+.\Scripts\Ruta\Verificar.ps1 -Geometry -Screenshots
+
+# Medir la conducción y la descarga con la geometría hiperbólica sin alterar el nivel
+.\Scripts\Ruta\Verificar.ps1 -Hyperbolic -Width 1920 -Height 1080
+
 # Capturar las vestimentas y recorrer la misión con El Melenudo de recital
 .\Scripts\Ruta\Verificar.ps1 -Person Melenudo -Alternative -Screenshots
 ```
@@ -130,7 +186,11 @@ Los resultados de `Verificar.ps1` se guardan en `Saved/PruebasRuta`. La línea `
 
 La prueba barre ambos carriles con una caja del tamaño de la camioneta para detectar obstáculos fijos. Después maneja por el carril derecho hacia La Posta y regula la velocidad según el tránsito. `RUTA_TUNEL PASS` comprueba el movimiento de los autos y mide los cuadros entre los portales de la ruta principal. La pasada por el ramal se comprueba por espacio libre. La conducción automática con carga sigue derecho.
 
-Con `-Traffic`, el recorrido coloca al fletero en la recta del ramal cuando hay espacio. Comprueba que el auto se frene, permanezca detenido y pase después de retirar al fletero. Buscá `RUTA_TRAFICO PASS` en el registro. La opción se puede combinar con `-Workshop`.
+Con `-Traffic`, el recorrido coloca al fletero en la recta del ramal cuando hay espacio. Comprueba que el auto se frene, permanezca detenido y pase después de retirar al fletero. Buscá `RUTA_TRAFICO PASS` en el registro. Podés combinarlo con `-Workshop` y con `-Hyperbolic`. En este último caso se aplica el destino del ramal al peatón y se recupera la vista euclídea al volver a El Pinar.
+
+Con `-Geometry` se envían al detector desplazamientos de prueba por las bocas reales antes de cargar. Se comprueban el regreso por la misma boca, la cancelación, las dos proyecciones, el menú de pausa, la alternancia de vistas, el cambio entre ramas y el retorno a El Pinar. Buscá `RUTA_PORTALES PASS`. El ensayo espera los tres destinos originales de Paso del Pino. En Automation, `Fletes.Ruta.Geometry` comprueba los límites de las bocas, la escala de la vista hiperbólica, la dirección del suelo y el ancho angular de un cartel lejano en la esfera y la posición de los marcadores en las lentes.
+
+El viaje habitual conduce con la física de la chata hacia La Posta, comprueba el destino al entregar y mide el tramo posterior al túnel en `RUTA_SALIDA`. Con `-Hyperbolic` la prueba asigna temporalmente el modo hiperbólico a La Posta al subir a la chata, así se puede comparar el mismo trayecto con las dos vistas. Buscá `RUTA_HIPERBOLICA PASS` al descargar. Podés combinar ambas opciones. Se mantiene `-Poincare` como alias del parámetro anterior.
 
 ### Referencia del 27 de diciembre de 2026
 
@@ -171,6 +231,55 @@ GTX 970, DirectX 11, 1920 × 1080, Development sin ventana, sin VSync ni captura
 En el paquete, el cruce del túnel abarcó 393 de los 2539 cuadros medidos. La prueba visual de frenado a 1600 × 900 completó el recorrido y registró cinco cuadros lentos con las capturas activadas, dos de ellos dentro de la galería.
 
 Tras pasar por el taller, los dos viajes duraron 24,16 segundos. El cuadro de 35,21 ms ocurrió fuera del túnel y no se repitió. Dentro del túnel los máximos fueron 32,39 ms y 29,84 ms. Los cuatro viajes a 1080p terminaron con los tres cajones entregados.
+
+### Geometría del 29 de diciembre de 2026
+
+La comparación usa el paquete de Windows con El Turro, el recorrido habitual, GTX 970, DirectX 11, 1920 × 1080 y VSync desactivada, sin capturas ni compilación de fondo. Las pasadas posteriores al cambio activaron la vista esférica al salir hacia La Posta y entregaron los tres cajones.
+
+| Medición | FPS promedio | p95 | Máximo | Cuadros > 33,3 ms |
+|---|---:|---:|---:|---:|
+| Conducción antes del cambio | 126,4 | 9,49 ms | 27,46 ms | 0 |
+| Conducción, primera pasada | 123,6 | 10,10 ms | 31,16 ms | 0 |
+| Conducción, segunda pasada | 125,8 | 9,82 ms | 29,22 ms | 0 |
+| Salida hacia La Posta, primera pasada | 127,3 | 9,69 ms | 31,16 ms | 0 |
+| Salida hacia La Posta, segunda pasada | 129,2 | 9,47 ms | 28,02 ms | 0 |
+
+Las dos pasadas locales con `-Geometry -Workshop -Traffic` completaron los cambios de modo, la visita a Peter, el frenado y la entrega. En el primer taller se midió un cuadro de 62,32 ms antes de activar la curvatura. No se reprodujo al repetir el recorrido, con un máximo de 26,87 ms en el taller. En ambas pasadas la conducción se mantuvo por debajo de 33,3 ms por cuadro. La prueba visual aparte a 1600 × 900 registró seis cuadros lentos al guardar capturas durante la conducción.
+
+### Disco de Poincaré del 29 de diciembre de 2026
+
+Windows Development en la GTX 970, DirectX 11, 1920 × 1080 y VSync desactivada. Mismo recorrido con El Turro y siete autos, sin capturas ni compilación de fondo. Todas las pasadas terminaron con `RUTA_CHECK PASS Entregados 3/3`. El promedio, el p95 y el máximo corresponden a la conducción completa. Las últimas dos columnas corresponden al tramo desde la salida de La Posta.
+
+| Pasada | FPS | p95 | Máximo | Cuadros > 33,3 ms | FPS salida | p95 salida |
+|---|---:|---:|---:|---:|---:|---:|
+| Antes del disco, esférica original | 127,4 | 9,60 ms | 28,22 ms | 0 | 130,2 | 9,40 ms |
+| Esférica alterna 1 | 122,1 | 9,90 ms | 28,64 ms | 0 | 125,6 | 9,55 ms |
+| Esférica alterna 2 | 120,7 | 10,73 ms | 33,53 ms | 2 | 125,1 | 9,95 ms |
+| Esférica alterna 3 | 121,3 | 10,63 ms | 29,88 ms | 0 | 123,2 | 11,90 ms |
+| Disco, paquete | 124,3 | 10,05 ms | 29,24 ms | 0 | 130,7 | 10,06 ms |
+| Disco, local con taller, portales y tráfico | 127,6 | 9,90 ms | 29,16 ms | 0 | 136,9 | 9,07 ms |
+
+El recorrido habitual perdió entre un 4 y un 5 % de FPS frente a la referencia. La diferencia ya aparece dentro del túnel, antes del cambio de vista. Ahí el promedio pasó de 119,5 a 112,3–114,6 FPS. La galería y el ramal suman unos 14.800 triángulos adicionales y los materiales ahora admiten desplazamiento de vértices. Las pruebas no aíslan el costo de cada cambio. En la segunda pasada hubo un cuadro lento antes de la galería y otro después. El registro no muestra errores coincidentes y en la tercera pasada no se repitieron. Las dos pasadas con el disco mantuvieron todos los cuadros medidos por debajo de 33,3 ms. En la prueba local, Peter, la pintura, los cambios de vista y el frenado en el ramal pasaron sus verificaciones. El taller registró 127,5 FPS y un máximo de 26,14 ms.
+
+El ensayo visual por separado a 1600 × 900 registró seis cuadros lentos al guardar capturas. Sirvió para revisar el borde del suelo, los carteles del túnel y la posición del marcador en la curva.
+
+### Proyecciones 3D del 30 de diciembre de 2026
+
+Windows Development, GTX 970, DirectX 11, 1920 × 1080, misma ruta, siete autos, El Turro de local, sin capturas ni compilaciones de fondo. La referencia se tomó antes del cambio de esta fecha. Se usó la salida de La Posta para ambas geometrías, con `-Hyperbolic` en la pasada hiperbólica. En todas se verificó `RUTA_CHECK PASS Entregados 3/3`.
+
+| Pasada | FPS conducción | p95 | Máximo | Cuadros > 33,3 ms | FPS túnel | FPS salida | p95 salida |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Referencia, esférica anterior | 120,9 | 10,05 ms | 30,51 ms | 0 | 112,5 | 123,9 | 9,74 ms |
+| Esférica 3D | 112,9 | 10,79 ms | 30,47 ms | 0 | 107,5 | 112,8 | 10,69 ms |
+| Hiperbólica 3D | 113,7 | 10,66 ms | 30,19 ms | 0 | 109,9 | 113,4 | 10,71 ms |
+| Local con taller, portales y tráfico | 112,3 | 11,39 ms | 31,21 ms | 0 | 105,7 | 112,1 | 11,29 ms |
+| Repetición local | 117,2 | 10,14 ms | 32,62 ms | 0 | 112,5 | 116,6 | 10,15 ms |
+
+En las dos pasadas del paquete, la conducción perdió entre un 6 y un 7 % de FPS frente a la referencia. Por diferencia de cuadros y tiempos, el tramo anterior a la galería pasó de 8,25 a 8,65–8,69 ms por cuadro, aun en vista plana. Después de la salida pasó de 8,07 a 8,82–8,87 ms. La variación entre las dos pruebas locales fue de 4,9 FPS. La nueva superficie, la subdivisión del asfalto y los márgenes para mantener visibles los objetos curvos agregan trabajo de renderizado. Las mediciones no aíslan el costo individual de cada cambio.
+
+Ambas pasadas locales verificaron el taller, la pausa, las variantes, el retorno a la vista plana y el frenado del tráfico. El taller registró un cuadro de 44,77 ms antes de activar los portales y sin errores coincidentes. Al repetir, su máximo fue de 32,53 ms. Las capturas a 1600 × 900 se hicieron aparte porque escribirlas a disco provoca tirones.
+
+En una pasada adicional con el perfilador de GPU de Unreal (`-csvCaptureFrames=3750 -csvGpuStats`), la mediana pasó de 112.411 a 379.203 primitivas dibujadas y de 31 a 60 llamadas de dibujo para profundidad de sombras al comparar los cuadros 2150–2639 antes del túnel con los 3340–3739 en la esfera. El tiempo mediano de GPU fue de 7,67 y 7,76 ms, respectivamente. Se comparan escenas distintas dentro de la misma partida. Con el perfilador activo hubo dos cuadros de conducción por encima del umbral, con un máximo de 43,06 ms. Esta pasada queda fuera de la tabla.
 
 ## Documentación del código
 

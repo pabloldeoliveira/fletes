@@ -3,7 +3,7 @@
 from math import cos, sin, hypot, pi
 from random import Random
 
-from geometry import Model
+from geometry import Model, ModeloVial
 from valley import road_y
 
 CENTRO = (15000, 1410)
@@ -141,7 +141,7 @@ def carriles():
 
 def autopista():
     """Une los dos cruces con asfalto, banquinas, líneas y guardarraíles."""
-    m = Model()
+    m = ModeloVial()
     eje = list(enlace())
     # Apoyar las banquinas del túnel sobre hormigón en vez de mostrar el pasto bajo techo.
     m.box((CENTRO[0] + (OESTE + ESTE) / 2, CENTRO[1], 1.25), (ESTE - OESTE, 1530, 0.8), "697677")
@@ -205,7 +205,7 @@ def autopista():
 
 def galeria():
     """Agrupa estructura, señales, iluminación decorativa y laderas en una malla estática."""
-    m = Model()
+    m = ModeloVial()
     b = m.box
     medio, largo = (OESTE + ESTE) / 2, ESTE - OESTE
     b((medio, 0, 595), (largo, 1650, 90), "727e81")

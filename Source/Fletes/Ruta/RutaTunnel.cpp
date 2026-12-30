@@ -1,5 +1,6 @@
 #include "RutaTunnel.h"
 
+#include "RutaPortal.h"
 #include "Components/BoxComponent.h"
 #include "Components/PointLightComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -15,6 +16,20 @@ ARutaTunnel::ARutaTunnel()
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> Gallery(TEXT("/Game/Ruta/Vial/Tunel/StaticMeshes/Tunel"));
 	Structure->SetStaticMesh(Gallery.Object);
 	Structure->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+
+	// Las bocas viajan con el túnel. El eje X local siempre apunta fuera de la galería.
+	const auto Portal = [&](FName Name, FVector Position, float Yaw, ERutaGeometry Destination)
+	{
+		auto* Gate = CreateDefaultSubobject<URutaPortal>(Name);
+		Gate->SetupAttachment(Structure);
+		Gate->SetRelativeLocationAndRotation(Position, FRotator(0, Yaw, 0));
+		Gate->Destination = Destination;
+		return Gate;
+	};
+	ElPinar = Portal(TEXT("BocaElPinar"), {-3850, 0, 270}, 180, ERutaGeometry::Euclidean);
+	LaPosta = Portal(TEXT("BocaLaPosta"), {1950, 0, 270}, 0, ERutaGeometry::Spherical);
+	Autopista = Portal(TEXT("BocaAutopista"), {0, -2100, 270}, -90, ERutaGeometry::Hyperbolic);
+
 	// Medidas locales en cm. El suelo continuo evita escalones en los tres portales.
 	const auto Block = [&](FName Id, FVector Center, FVector Size)
 	{

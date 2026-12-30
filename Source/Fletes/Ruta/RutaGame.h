@@ -64,6 +64,22 @@ public:
 	 */
 	virtual void OnPossess(APawn* InPawn) override;
 
+	/** @brief Aplica la proyección del escenario al objetivo antes de convertirlo a píxeles.
+	 * @param Point Posición física en centímetros.
+	 * @param Screen Posición visible relativa a la ventana del jugador.
+	 * @return Verdadero si se puede dibujar el objetivo delante de la cámara.
+	 */
+	bool ProjectMarker(const FVector& Point, FVector2D& Screen) const;
+
+	/** @brief Ajusta los indicadores del mundo a la vista actual sin deformar el HUD.
+	 * @param WorldLocation Posición original del objeto.
+	 * @param ScreenLocation Posición en píxeles, corregida al regresar.
+	 * @param bPlayerViewportRelative Indica si la coordenada es relativa a la vista del jugador.
+	 * @return Verdadero si se puede dibujar el indicador.
+	 */
+	virtual bool PostProcessWorldToScreen(FVector WorldLocation, FVector2D& ScreenLocation,
+	                                      bool bPlayerViewportRelative) const override;
+
 	/** @brief Indica si los actores necesarios están disponibles para jugar. */
 	bool Ready() const;
 
@@ -87,6 +103,18 @@ public:
 
 	/** @brief Con C, alterna la ropa en el selector o abre y cancela la pintura en el taller. */
 	void ChangeOutfit();
+
+	/** @brief Con V, alterna entre la lente original y la proyección 3D de la geometría activa. */
+	void SwitchView();
+
+	/** @brief Elige la variante hiperbólica con la tecla 1 del menú de pausa. */
+	void ChooseHyperbolic();
+
+	/** @brief Elige la variante esférica con la tecla 2 del menú de pausa. */
+	void ChooseSpherical();
+
+	/** @brief Permite mirar hasta el cenit sin enterrar el brazo de cámara en la ruta. */
+	float UpwardLook() const { return FMath::Max(0.f, Pitch - MaxArmPitch); }
 
 	/** @brief Cierra el selector y entrega el control al jugador. */
 	void ConfirmPerson();
@@ -218,6 +246,7 @@ private:
 
 	FRutaManifest Freight;
 	float Orbit = 0;
+	static constexpr float MaxArmPitch = 13.f; // Límite del brazo antes de tocar el piso.
 	float Pitch = -15;
 
 #if WITH_DEV_AUTOMATION_TESTS

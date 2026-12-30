@@ -228,3 +228,44 @@ class Model:
             stream.write(desc)
             stream.write(struct.pack("<I4s", len(data), b"BIN\0"))
             stream.write(data)
+
+
+class ModeloVial(Model):
+    """Divide las caras largas al generar el GLB para que la ruta y las paredes sigan la curvatura."""
+
+    def face(self, points, color):
+        """Muestrea los cuadriláteros en el plano del mapa. Conserva los bordes de cada paño."""
+
+        if len(points) != 4:
+            return super().face(points, color)
+
+        # Tramos de 2 m para evitar que la pared tape los carteles y que el asfalto oculte las líneas.
+        paso_cm = 200
+        a, b, c, d = points
+
+        def tramos(p, q):
+            """Cuenta los segmentos horizontales incluso en las caras verticales."""
+            return max(1, math.ceil(math.hypot(q[0] - p[0], q[1] - p[1]) / paso_cm))
+
+        ancho = max(tramos(a, b), tramos(d, c))
+        fondo = max(tramos(a, d), tramos(b, c))
+
+        if ancho == fondo == 1:
+            return super().face(points, color)
+
+        def fila(j):
+            """Interpola los puntos de una fila para compartir los bordes entre paños."""
+            v = j / fondo
+            inicio = [x * (1 - v) + y * v for x, y in zip(a, d)]
+            fin = [x * (1 - v) + y * v for x, y in zip(b, c)]
+            return [tuple(x + (y - x) * i / ancho for x, y in zip(inicio, fin)) for i in range(ancho + 1)]
+
+        anterior = fila(0)
+
+        for j in range(1, fondo + 1):
+            actual = fila(j)
+
+            for i in range(ancho):
+                super().face((anterior[i], anterior[i + 1], actual[i + 1], actual[i]), color)
+
+            anterior = actual

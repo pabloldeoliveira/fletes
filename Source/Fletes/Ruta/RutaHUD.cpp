@@ -1,6 +1,7 @@
 #include "RutaHUD.h"
 
 #include "RutaGame.h"
+#include "RutaGeometryCamera.h"
 #include "RutaPickup.h"
 #include "Application/SlateApplicationBase.h"
 #include "CanvasItem.h"
@@ -90,25 +91,76 @@ void ARutaHUD::DrawTrip(const ARutaController* PC)
 		         Font, UIScale * Scale);
 	};
 
+	const auto* Camera = Cast<ARutaGeometryCamera>(PC->PlayerCameraManager);
+	const bool bHyperLens = Camera && Camera->UsesAlternative(ERutaGeometry::Hyperbolic);
+	const bool bSphereLens = Camera && Camera->UsesAlternative(ERutaGeometry::Spherical);
+	const FLinearColor Blue(.28f, .78f, 1.f);
+	const FLinearColor Orange(1.f, .59f, .31f);
+
 	if (UGameplayStatics::IsGamePaused(this))
 	{
+		const float Left = WidthUnits * .5f - 306;
+		const float Top = HeightUnits * .5f - 190;
 		Rect(0, 0, WidthUnits, HeightUnits, FLinearColor(.006f, .023f, .025f, .62f));
-		Rect(WidthUnits / 2 - 240, HeightUnits / 2 - 100, 480, 200, Panel);
-		Rect(WidthUnits / 2 - 240, HeightUnits / 2 - 100, 480, 6, Amber);
-		Label(TEXT("FLETES   /   PAUSA"), WidthUnits / 2, HeightUnits / 2 - 53, 29, Amber, true);
-		Label(TEXT("[P]   Continuar"), WidthUnits / 2, HeightUnits / 2 - 8, 21, Paper, true);
-		Label(TEXT("[R]   Reiniciar viaje"), WidthUnits / 2, HeightUnits / 2 + 27, 21, Paper, true);
-		Label(TEXT("[Q]   Salir"), WidthUnits / 2, HeightUnits / 2 + 62, 21, Paper, true);
+		Rect(Left, Top, 612, 380, Panel);
+		Rect(Left, Top, 612, 6, Amber);
+		Label(TEXT("FLETES   /   PAUSA"), Left + 30, Top + 47, 29, Amber);
+		Label(TEXT("GEOMETRÍAS"), Left + 30, Top + 103, 19, Mint);
+		Label(TEXT("Elegí una vista para cada salida"), Left + 229, Top + 103, 18, Paper);
+
+		// Los mismos atajos sirven en la ruta euclídea, antes de entrar en el túnel.
+		const auto Option = [&](float Y, const TCHAR* Name, FLinearColor Color, bool bOriginal)
+		{
+			Rect(Left + 30, Y, 552, 47, FLinearColor(.026f, .084f, .094f));
+			Rect(Left + 30, Y, 4, 47, Color);
+			Label(Name, Left + 50, Y + 23, 21, Color);
+			Rect(Left + (bOriginal ? 414 : 250), Y + 5, 160, 37, Color);
+			Label(TEXT("Proyección 3D"), Left + 330, Y + 23, 18, bOriginal ? Paper : Panel, true);
+			Label(TEXT("Original"), Left + 494, Y + 23, 18, bOriginal ? Panel : Paper, true);
+		};
+		Option(Top + 129, TEXT("[1]   Hiperbólica"), Blue, bHyperLens);
+		Option(Top + 184, TEXT("[2]   Esférica"), Orange, bSphereLens);
+		Label(TEXT("Usá 1 o 2 para elegir. En viaje, V cambia la vista activa."), Left + 30, Top + 262, 18, Paper);
+		Rect(Left + 30, Top + 298, 552, 1, FLinearColor(.1f, .22f, .22f));
+		Label(TEXT("[P]   Continuar"), Left + 30, Top + 337, 20, Mint);
+		Label(TEXT("[R]   Reiniciar viaje"), Left + 225, Top + 337, 20, Paper);
+		Label(TEXT("[Q]   Salir"), Left + 491, Top + 337, 20, Paper);
 		return;
 	}
 
 	// Reservar espacio para los FPS, que mantienen su tamaño en ventanas chicas.
 	const float PauseTop = FMath::Max(32.f, (FrameRateHeightPx + 2 * FrameRateMarginPx) / UIScale);
-	Rect(WidthUnits - 142, PauseTop, 110, 31, Panel);
-	Label(TEXT("P   Pausa"), WidthUnits - 87, PauseTop + 15, 17, Paper, true);
+	Rect(WidthUnits - 229, PauseTop, 197, 31, Panel);
+	Label(TEXT("P   Pausa y vistas"), WidthUnits - 130, PauseTop + 15, 17, Paper, true);
 	Rect(32, 32, 349, 106, Panel);
 	Rect(32, 32, 6, 106, Accent);
-	Label(TEXT("PASO DEL PINO    /    FLETE 01"), 55, 55, 16, Accent);
+	const auto* Geometry = GetWorld()->GetSubsystem<URutaGeometry>();
+	const TCHAR* Heading = TEXT("FLETE 01    /    GEOMETRÍA EUCLÍDEA");
+	FLinearColor Tint = Accent;
+
+	const auto Mode = Geometry->Current();
+
+	if (Mode != ERutaGeometry::Euclidean)
+	{
+		const bool bHyperbolic = Mode == ERutaGeometry::Hyperbolic;
+		const bool bLens = bHyperbolic ? bHyperLens : bSphereLens;
+		Tint = bHyperbolic ? Blue : Orange;
+
+		if (bHyperbolic)
+		{
+			Heading = bLens ? TEXT("FLETE 01    /    HIPERBÓLICA ORIGINAL") : TEXT("FLETE 01    /    HIPERBÓLICA 3D");
+		}
+		else
+		{
+			Heading = bLens ? TEXT("FLETE 01    /    ESFÉRICA ORIGINAL") : TEXT("FLETE 01    /    ESFÉRICA 3D");
+		}
+
+		Rect(WidthUnits - 229, PauseTop + 37, 197, 31, Panel);
+		Label(bLens ? TEXT("V   Proyección 3D") : TEXT("V   Vista original"), WidthUnits - 130, PauseTop + 52, 17, Tint,
+		      true);
+	}
+
+	Label(Heading, 55, 55, 16, Tint);
 	Label(Prompt.Task, 54, 88, 28, Paper);
 	const int32 Count = bUnloading ? Job.Delivered() : Job.Loaded();
 	constexpr float SegmentWidth = 309.f / FRutaManifest::Capacity;
@@ -131,7 +183,7 @@ void ARutaHUD::DrawTrip(const ARutaController* PC)
 		FVector2D Screen;
 		// Elevar la marca para que quede por encima del cajón o del vehículo.
 		const FVector Goal = Prompt.Target + FVector(0, 0, PC->Driving() ? 320 : 106);
-		const bool bAhead = PC->ProjectWorldLocationToScreen(Goal, Screen, true);
+		const bool bAhead = PC->ProjectMarker(Goal, Screen);
 		const FVector Local = PC->GetControlRotation().UnrotateVector(Goal - PC->GetPawn()->GetActorLocation());
 		const float X = bAhead ? FMath::Clamp(float(Screen.X / UIScale), 80.f, WidthUnits - 80.f)
 		                       : (Local.Y > 0 ? WidthUnits - 80 : 80);

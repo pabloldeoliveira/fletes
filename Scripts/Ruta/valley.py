@@ -3,7 +3,7 @@
 import math
 from random import Random
 
-from geometry import Model
+from geometry import Model, ModeloVial
 
 WOOD, BARK, LIGHT, SHADE = "ae6237", "673a35", "ffe6af", "354456"
 
@@ -12,6 +12,28 @@ ROAD_SEED = 95
 CURVE_START_CM = 3500
 CURVE_END_CM = 26500
 CURVE_WIDTH_CM = 1550
+
+
+def ground():
+    """Genera el suelo plano y la caja de colisión que comparten todas las vistas del valle."""
+    m = Model()
+    grass = "92ab58"
+    # Se conserva el contorno original de 1100 × 810 m con muestras cada 25 m.
+    # RutaCurvedGround usa sus límites para generar la superficie de las proyecciones 3D.
+    edge_cm = 2500
+    corners = [(-40000, -40500), (70000, -40500), (70000, 40500), (-40000, 40500)]
+
+    for (x, y), (u, v) in zip(corners, corners[1:] + corners[:1]):
+        count = math.ceil(math.hypot(u - x, v - y) / edge_cm)
+
+        for i in range(count):
+            a = (x + (u - x) * i / count, y + (v - y) * i / count)
+            b = (x + (u - x) * (i + 1) / count, y + (v - y) * (i + 1) / count)
+            m.face(((15000, 0, 0), (*a, 0), (*b, 0)), grass)
+            m.face(((15000, 0, -130), (*b, -130), (*a, -130)), grass)
+            m.face(((*a, -130), (*b, -130), (*b, 0), (*a, 0)), grass)
+
+    return m
 
 
 def lodge(store):
@@ -223,8 +245,17 @@ def road_y(x):
 
 def road():
     """Genera el asfalto, las banquinas, la señalización y los playones con semilla fija."""
-    m = Model()
+    m = ModeloVial()
     rng = Random(ROAD_SEED)
+
+    def playon(x, y, z, ancho, fondo, bisel, tono):
+        """Divide la cara superior del playón conservando los biseles, la altura y la huella."""
+        izquierda, derecha = x - ancho / 2, x + ancho / 2
+        inicio, fin = y - fondo / 2, y + fondo / 2
+        franjas = ((inicio, bisel), (inicio + bisel, 0), (fin - bisel, 0), (fin, bisel))
+
+        for (a, u), (b, v) in zip(franjas, franjas[1:]):
+            m.face([(izquierda + u, a, z), (derecha - u, a, z), (derecha - v, b, z), (izquierda + v, b, z)], tono)
 
     for x in range(-5300, 35500, 300):
         a, b = road_y(x), road_y(x + 300)
@@ -249,8 +280,8 @@ def road():
             strip(-7, 7, 3, "f9b64a")
 
     for x in (0, 30000):
-        m.box((x, -80, 2), (5500, 3030, 2), "d4a161", bevel=615)
-        m.box((x, 0, 3), (5310, 1120, 2), "bd854f", bevel=270)
+        playon(x, -80, 3, 5500, 3030, 615, "d4a161")
+        playon(x, 0, 4, 5310, 1120, 270, "bd854f")
 
         for s in (-1, 1):
             m.box((x, 236 * s, 5), (845, 14, 1.5), LIGHT)

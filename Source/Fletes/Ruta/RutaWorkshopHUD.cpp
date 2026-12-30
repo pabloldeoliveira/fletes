@@ -133,7 +133,7 @@ bool ARutaHUD::DrawWorkshop(const ARutaController& PC)
 	const bool Carry = PC.Manifest().Carrying();
 	FVector2D Screen;
 
-	if (PC.ProjectWorldLocationToScreen(Peter + FVector(0, 0, 239), Screen, true) && Screen.X > 80 * S &&
+	if (PC.ProjectMarker(Peter + FVector(0, 0, 239), Screen) && Screen.X > 80 * S &&
 	    Screen.X < Canvas->SizeX - 80 * S && Screen.Y > 48 * S && Screen.Y < Canvas->SizeY - 160 * S)
 	{
 		const float X = Screen.X / S, Y = Screen.Y / S;

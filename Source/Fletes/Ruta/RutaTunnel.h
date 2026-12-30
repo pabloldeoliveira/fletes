@@ -12,4 +12,16 @@ class ARutaTunnel : public AActor
 public:
 	/** @brief Alinea luces, carteles y volúmenes simples con la malla de tunel.py. */
 	ARutaTunnel();
+
+	/** @brief Entrada desde el galpón. Se puede editar el destino de cada boca en el nivel. */
+	UPROPERTY(VisibleAnywhere, Category = "Geometría")
+	TObjectPtr<class URutaPortal> ElPinar;
+
+	/** @brief Salida recta hacia el almacén. */
+	UPROPERTY(VisibleAnywhere, Category = "Geometría")
+	TObjectPtr<class URutaPortal> LaPosta;
+
+	/** @brief Salida lateral hacia el circuito de tránsito. */
+	UPROPERTY(VisibleAnywhere, Category = "Geometría")
+	TObjectPtr<class URutaPortal> Autopista;
 };
